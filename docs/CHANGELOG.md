@@ -36,6 +36,11 @@ versionCode 17 → 18 · versionName 0.5.1 → 0.5.2
   关停；`.wslconfig` 根因配置 + `tools/voice/wsl_keepalive.py` 常驻附着兜底 +
   计划任务 `AIOS-WSL-KeepAlive`。公网入口保持 VPS + frp（两级 NAT、无 IPv6；本地
   宽带下公网路径 TTFB 已降到约 80 ms）。
+- **保活任务注册改走任务 XML**：PowerShell 的 `Register-ScheduledTask` 在本机生成不出
+  「无限期重复」的触发器（`[TimeSpan]::MaxValue` / `Zero` 皆为非法 XML，省略则只重复
+  10 分钟）——改为 `tools/voice/wsl_keepalive.py` 的 `install` / `uninstall` / `check`
+  （任务 XML + `schtasks /Create /XML`，与语音看护任务同款；install/uninstall 需精确
+  确认短语），移除 PowerShell 注册脚本。
 - Web/App 端渐进播放与 STT 换引擎为后续工作（ADR-002 §后续）。
 
 ## 独立复核审计 2026-12 —— 证据可核门禁、变异棘轮、稳健性重算（#513 + 迭代 2）

@@ -44,8 +44,8 @@ WslCoreConfig.h`），只跑 systemd 服务的 Ubuntu 实例被判为空闲并�
 | 层 | 状态 |
 |---|---|
 | 根因配置：`.wslconfig` 增 `[general] instanceIdleTimeout=2147483647`（int32 上限 ≈ 24.8 天，不用 -1 哨兵值） | 已写入（原文件备份为 `.wslconfig.bak-20261202-aios`）；**需 WSL 重启生效**——重启会连带重启 Docker 引擎（生产栈），留待维护窗口 |
-| 兜底：常驻 `wsl.exe -d Ubuntu --exec sleep infinity` 附着实例 | 本会话已挂（进程 45872/42116），实测保活；重启后由计划任务 `AIOS-WSL-KeepAlive`（登录时 + 每 5 分钟幂等 ensure）接管 |
-| 工具 | `tools/voice/wsl_keepalive.py`（status/start）、`tools/voice/run_wsl_keepalive_silent.vbs`、`tools/voice/register_wsl_keepalive_task.ps1`（Check 缺省；Install/Uninstall 需确认短语） |
+| 兜底：常驻 `wsl.exe -d Ubuntu --exec sleep infinity` 附着实例 | 本会话已挂（进程 45872/42116），实测保活；重启后由计划任务 `AIOS-WSL-KeepAlive`（每 5 分钟幂等 ensure）接管 |
+| 工具 | `tools/voice/wsl_keepalive.py`（status/start/check/install/uninstall；install/uninstall 需确认短语）、`tools/voice/run_wsl_keepalive_silent.vbs`。注册走任务 XML + `schtasks /Create /XML`——本机实证 PowerShell 的 `Register-ScheduledTask` 生成不出「无限期重复」（`[TimeSpan]::MaxValue`/`Zero` 都是非法 XML，省略则只重复 10 分钟），故移除原 PowerShell 注册脚本（register_wsl_keepalive_task.ps1） |
 
 计划任务的注册须从**主检出**执行（任务里的脚本路径取自注册位置），属于部署步骤，见
 `docs/evidence/voice-upgrade-2026-12/README.md`。
