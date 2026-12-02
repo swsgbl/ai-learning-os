@@ -182,9 +182,11 @@ def test_task_xml_is_well_formed_with_indefinite_repetition(keepalive) -> None:
     assert root.find(".//t:TimeTrigger/t:StartBoundary", ns).text == "2026-01-01T00:00:00"
     assert root.find(".//t:Repetition/t:Interval", ns).text == "PT5M"
     assert root.find(".//t:Repetition/t:Duration", ns) is None  # 不带 Duration = 无限期重复
-    args = root.find(".//t:Exec/t:Arguments", ns).text
-    assert args.startswith('//B //Nologo "') and args.endswith('tools\\voice\\run_wsl_keepalive_silent.vbs"')
-    assert root.find(".//t:Exec/t:WorkingDirectory", ns).text == str(Path("/repo/with space").resolve())
+    repo = Path("/repo/with space")
+    vbs = (repo / "tools" / "voice" / "run_wsl_keepalive_silent.vbs").resolve()  # 分隔符随 OS（CI 在 Linux 上跑）
+    assert root.find(".//t:Exec/t:Arguments", ns).text == f'//B //Nologo "{vbs}"'
+    assert root.find(".//t:Exec/t:Command", ns).text == "wscript.exe"
+    assert root.find(".//t:Exec/t:WorkingDirectory", ns).text == str(repo.resolve())
     assert root.find(".//t:Principal/t:RunLevel", ns).text == "LeastPrivilege"
 
 
