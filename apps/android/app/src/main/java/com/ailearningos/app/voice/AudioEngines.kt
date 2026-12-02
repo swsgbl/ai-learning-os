@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 音频引擎失败（启动/采集/播放）：固定脱敏文案，不携带底层异常细节。
@@ -39,15 +40,21 @@ interface AudioCaptureEngine {
 }
 
 /**
- * TTS 播放引擎（M12-03）：可注入接口，播放服务端合成的 WAV。
+ * TTS 播放引擎（M12-03）：可注入接口，播放服务端合成的 WAV / 流式 PCM。
  *
  * play 挂起至**播放完成**（供「读题 → 读选项」链式推进——写完只代表
  * 数据入队，播完以播放头到达终点为准）；stop 立即停止当前播放
  * （暂停/打断路径）。播放失败如实抛 [AudioEngineException]，由上层显示
  * 可重试错误——绝不静默假装成功。
+ *
+ * playStream（渐进播放）：逐块播放 [PcmStreamSource]，同样挂起至播放完成；
+ * 扬声器出声之前的任何流式失败抛 [StreamNotStartedException]（调用方回落
+ * 整段 WAV），出声之后的中断抛 [AudioEngineException]。
  */
 interface AudioPlaybackEngine {
     suspend fun play(wav: ByteArray)
+
+    suspend fun playStream(source: PcmStreamSource)
 
     fun stop()
 }
@@ -255,11 +262,48 @@ class AndroidWavCaptureEngine(
     }
 }
 
-/** 生产实现：AudioTrack 桥接驱动——marker（播放头到达终点）即完成回调 */
-internal class AndroidAudioTrackDriver : WavPlaybackDriver {
+/** 生产实现：AudioTrack 桥接驱动——marker（播放头到达终点）即完成回调；WAV 与流式共用 */
+internal class AndroidAudioTrackDriver : WavPlaybackDriver, StreamPlaybackDriver {
+
+    // ---- 流式（采样率已知、总长未知：完成点在全部音频写入后由 finish 指定）----
+
+    override fun start(sampleRate: Int, onPlaybackFinished: () -> Unit): StreamPlaybackDriver.Handle {
+        // 轨道缓冲至少容纳 1 s：起播后到一块写一块，网络抖动先由轨道缓冲吸收
+        val track = buildTrack(sampleRate = sampleRate, channels = 1, bufferBytes = STREAM_TRACK_BUFFER_BYTES)
+        val completed = AtomicBoolean(false)
+        val completeOnce = { if (completed.compareAndSet(false, true)) onPlaybackFinished() }
+        track.setPlaybackPositionUpdateListener(
+            object : AudioTrack.OnPlaybackPositionUpdateListener {
+                override fun onMarkerReached(track: AudioTrack?) = completeOnce()
+
+                override fun onPeriodicNotification(track: AudioTrack?) = Unit
+            },
+        )
+        track.play()
+        return object : StreamPlaybackDriver.Handle {
+            override fun write(pcm: ByteArray, offset: Int, length: Int) = writeFully(track, pcm, offset, length)
+
+            override fun finish(totalFrames: Int) {
+                if (totalFrames <= 0) { // 没有音频帧：没有播放过程（不会走到——会话层先按空流拒绝）
+                    completeOnce()
+                    return
+                }
+                // marker 可在播放中设置；设不上（轨道已死）= 播放失败，绝不按完成收尾
+                if (track.setNotificationMarkerPosition(totalFrames) < 0) throw AudioEngineException("播放失败，可点击重试")
+                // 极短的音频在 finish 之前已播完 → 播放头不会再回到标记点：全部帧确已播出，直接完成
+                if (track.playbackHeadPosition >= totalFrames) completeOnce()
+            }
+
+            override fun pause() = pauseQuietly(track)
+
+            override fun release() = releaseQuietly(track)
+        }
+    }
+
+    // ---- WAV（规格已知：marker = 终点帧，起播前设置）----
 
     override fun start(spec: WavCodec.PcmSpec, onPlaybackFinished: () -> Unit): WavPlaybackDriver.Handle {
-        val track = buildTrack(spec)
+        val track = buildTrack(sampleRate = spec.sampleRate, channels = spec.channels, bufferBytes = null)
         if (spec.totalFrames <= 0) {
             // 无数据帧：没有播放过程，立即完成（仍按完成语义而非失败）
             runCatching {
@@ -293,35 +337,18 @@ internal class AndroidAudioTrackDriver : WavPlaybackDriver {
     }
 
     private class TrackHandle(private val track: AudioTrack) : WavPlaybackDriver.Handle {
-        override fun write(pcm: ByteArray, offset: Int, length: Int) {
-            var written = 0
-            while (written < length) {
-                val result = track.write(pcm, offset + written, length - written)
-                if (result < 0) throw AudioEngineException("播放失败，可点击重试")
-                written += result
-            }
-        }
+        override fun write(pcm: ByteArray, offset: Int, length: Int) = writeFully(track, pcm, offset, length)
 
-        override fun pause() {
-            runCatching {
-                track.pause()
-                track.flush()
-            }
-        }
+        override fun pause() = pauseQuietly(track)
 
-        override fun release() {
-            runCatching {
-                track.stop()
-                track.release()
-            }
-        }
+        override fun release() = releaseQuietly(track)
     }
 
-    private fun buildTrack(spec: WavCodec.PcmSpec): AudioTrack {
-        // 播放参数以 WAV header 为准（服务端本地 TTS 为 8kHz、云端可能 16kHz——硬编码会变速变调）
-        val channelMask = if (spec.channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
+    /** 播放参数以服务端为准（本地 TTS 为 24kHz、云端可能 16kHz——硬编码会变速变调） */
+    private fun buildTrack(sampleRate: Int, channels: Int, bufferBytes: Int?): AudioTrack {
+        val channelMask = if (channels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
         val minBuffer = AudioTrack.getMinBufferSize(
-            spec.sampleRate,
+            sampleRate,
             channelMask,
             AudioFormat.ENCODING_PCM_16BIT,
         )
@@ -333,11 +360,11 @@ internal class AndroidAudioTrackDriver : WavPlaybackDriver {
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build(),
                 AudioFormat.Builder()
-                    .setSampleRate(spec.sampleRate)
+                    .setSampleRate(sampleRate)
                     .setChannelMask(channelMask)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .build(),
-                minBuffer * 2,
+                bufferBytes?.coerceAtLeast(minBuffer) ?: (minBuffer * 2),
                 AudioTrack.MODE_STREAM,
                 AudioManager.AUDIO_SESSION_ID_GENERATE,
             )
@@ -347,24 +374,56 @@ internal class AndroidAudioTrackDriver : WavPlaybackDriver {
             throw AudioEngineException("播放失败，可点击重试")
         }
     }
+
+    private companion object {
+        /** 流式轨道缓冲（字节）：24kHz × PCM16 = 1 s */
+        const val STREAM_TRACK_BUFFER_BYTES = 48_000
+
+        /** 阻塞写满一段 PCM（轨道缓冲满时阻塞——自然的背压） */
+        fun writeFully(track: AudioTrack, pcm: ByteArray, offset: Int, length: Int) {
+            var written = 0
+            while (written < length) {
+                val result = track.write(pcm, offset + written, length - written)
+                if (result < 0) throw AudioEngineException("播放失败，可点击重试")
+                written += result
+            }
+        }
+
+        fun pauseQuietly(track: AudioTrack) {
+            runCatching {
+                track.pause()
+                track.flush()
+            }
+        }
+
+        fun releaseQuietly(track: AudioTrack) {
+            runCatching {
+                track.stop()
+                track.release()
+            }
+        }
+    }
 }
 
 /**
- * 生产播放引擎：WavPlaybackSession 编排 + AudioTrack 驱动。
+ * 生产播放引擎：WavPlaybackSession / StreamPlaybackSession 编排 + AudioTrack 驱动。
  *
  * 调度边界：AudioTrack 创建、PCM 写入、等待完成与 release 全部在注入的
  * [ioDispatcher]（默认 Dispatchers.IO）上执行——ViewModel 的 Main 调用
- * [play] 不会阻塞主线程；[stop] 的立即部分（取消 + 唤醒）同步执行，
- * 停止时刻的轨道快照交 IO pause/flush。停止绝不当作播放完成。
+ * [play] / [playStream] 不会阻塞主线程；[stop] 的立即部分（取消 + 唤醒 +
+ * 关闭流源）同步执行，停止时刻的轨道快照交 IO pause/flush。停止绝不当作播放完成。
  */
 class AndroidWavPlaybackEngine internal constructor(
     private val ioDispatcher: CoroutineDispatcher,
     driver: WavPlaybackDriver,
+    streamDriver: StreamPlaybackDriver = if (driver is StreamPlaybackDriver) driver else UnavailableStreamDriver,
 ) : AudioPlaybackEngine {
 
     constructor() : this(Dispatchers.IO, AndroidAudioTrackDriver())
 
     private val session = WavPlaybackSession(driver)
+
+    private val streamSession = StreamPlaybackSession(streamDriver)
 
     private val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
@@ -372,10 +431,16 @@ class AndroidWavPlaybackEngine internal constructor(
         session.play(wav)
     }
 
+    override suspend fun playStream(source: PcmStreamSource) = withContext(ioDispatcher) {
+        streamSession.play(source)
+    }
+
     override fun stop() {
         // 立即取消并唤醒挂起的播放（内存写，任意线程安全）；
         // 对停止时刻的轨道快照做 pause/flush（阻塞调用移出 Main）
         val handle = session.requestStop()
+        val streamHandle = streamSession.requestStop()
         if (handle != null) ioScope.launch { handle.pause() }
+        if (streamHandle != null) ioScope.launch { streamHandle.pause() }
     }
 }

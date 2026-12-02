@@ -2,6 +2,7 @@ package com.ailearningos.app.data.remote
 
 import okhttp3.MultipartBody
 import okhttp3.ResponseBody
+import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -11,6 +12,7 @@ import retrofit2.http.PUT
 import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Streaming
 
 /** M12-01 壳与认证 + M12-02 考试业务 + M12-03 语音业务 + M12-04 搜索业务 + M12-05 治理业务端点面 */
 interface AiosApi {
@@ -148,6 +150,12 @@ interface AiosApi {
 
     @POST("api/v1/voice/synthesize")
     suspend fun voiceSynthesize(@Body body: VoiceSynthesizeRequest): ResponseBody
+
+    /** 渐进播放：PCM16LE/mono 逐块返回，**最后一个块是结束标记（非音频）**；
+     *  形态经 X-Audio-* 头透出。返回 [Response]：非 2xx 不抛，由调用方按「未能开始」回落整段 */
+    @Streaming
+    @POST("api/v1/voice/synthesize/stream")
+    suspend fun voiceSynthesizeStream(@Body body: VoiceSynthesizeRequest): Response<ResponseBody>
 
     @POST("api/v1/voice/trace")
     suspend fun voiceTrace(@Body body: VoiceTraceRequest): VoiceTraceResponse

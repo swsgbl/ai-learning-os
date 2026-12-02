@@ -66,6 +66,8 @@ import com.ailearningos.app.data.model.VoiceTranscription
 import com.ailearningos.app.voice.AudioCaptureEngine
 import com.ailearningos.app.voice.AudioEngineException
 import com.ailearningos.app.voice.AudioPlaybackEngine
+import com.ailearningos.app.voice.PcmStreamSource
+import com.ailearningos.app.voice.StreamNotStartedException
 import com.ailearningos.app.voice.WavCodec
 
 /** 测试专用内存 token 存储（真实 Keystore 实现不上 JVM 测试） */
@@ -762,11 +764,35 @@ class FakeAudioCaptureEngine : AudioCaptureEngine {
     }
 }
 
+/** 内存 PCM 流源（测试用）：按序返回 [chunks] 后结束 */
+class FakePcmStreamSource(
+    override val sampleRate: Int = 24_000,
+    private val chunks: List<ByteArray> = listOf(ByteArray(4_800)),
+) : PcmStreamSource {
+
+    var closed = false
+        private set
+
+    private var index = 0
+
+    override suspend fun read(): ByteArray? = chunks.getOrNull(index++)
+
+    override fun close() {
+        closed = true
+    }
+}
+
 class FakeAudioPlaybackEngine : AudioPlaybackEngine {
 
     val played = mutableListOf<ByteArray>()
 
+    /** 流式播放的源（成功路径） */
+    val streamed = mutableListOf<PcmStreamSource>()
+
     var playError: Exception? = null
+
+    /** playStream 抛出的异常；缺省「未能开始」→ ViewModel 走整段回落（既有用例路径不变） */
+    var streamError: Exception? = StreamNotStartedException("fake: 流式不可用")
 
     var stopCalls = 0
         private set
@@ -774,6 +800,11 @@ class FakeAudioPlaybackEngine : AudioPlaybackEngine {
     override suspend fun play(wav: ByteArray) {
         playError?.let { throw it }
         played.add(wav)
+    }
+
+    override suspend fun playStream(source: PcmStreamSource) {
+        streamError?.let { throw it }
+        streamed.add(source)
     }
 
     override fun stop() {
@@ -804,6 +835,9 @@ class FakeVoiceGateway(
 
     var synthesizeResult: Result<ByteArray> = Result.success(WavCodec.wrapPcm16(ByteArray(160)))
 
+    /** openSpeechStream 抛出的异常；缺省 null = 流式可用 */
+    var streamError: Exception? = null
+
     var reportResult: Result<VoiceReport> = Result.success(voiceReportFixture())
 
     var traceError: AppError? = null
@@ -825,6 +859,8 @@ class FakeVoiceGateway(
     val traces = mutableListOf<Triple<String, Long, String?>>()
 
     val synthesizeTexts = mutableListOf<String>()
+
+    val streamTexts = mutableListOf<String>()
 
     /** sessionId -> 可变服务端状态（会话 + exam answers 投影） */
     val sessions = linkedMapOf<String, Pair<VoiceSession, MutableMap<String, String>>>()
@@ -1002,6 +1038,12 @@ class FakeVoiceGateway(
     override suspend fun synthesize(text: String): ByteArray {
         synthesizeTexts.add(text)
         return synthesizeResult.getOrThrow()
+    }
+
+    override suspend fun openSpeechStream(text: String): PcmStreamSource {
+        streamTexts.add(text)
+        streamError?.let { throw it }
+        return FakePcmStreamSource()
     }
 
     override suspend fun reportTrace(
