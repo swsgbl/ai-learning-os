@@ -146,15 +146,14 @@ def test_candidate_item_difficulty_defaults_to_middle() -> None:
     assert CandidateItem(item_id="i", concept_id="c").difficulty == 3
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="已知缺口（独立复核 2026-12，见 docs/audit/2026-12-02-independent-verification.md）："
-    "CandidateItem 缺省题型 'single' 不在客观题白名单内，缺省构造的候选题被静默丢弃",
-)
 def test_default_constructed_candidate_can_enter_a_blueprint() -> None:
-    """想要成立的性质：用缺省题型构造的候选题应能进入蓝图，而不是无声消失。"""
+    """缺省题型必须是蓝图认可的客观题型——否则缺省构造的候选题会被静默丢弃。
+
+    迭代 1 以 strict xfail 记录该缺口（原缺省 "single" 不在白名单内），迭代 2 把缺省改为
+    "mcq"（生产路径显式传题型，缺省值不参与生产判定）。"""
     blueprint = build_blueprint([CandidateItem(item_id=f"i{i}", concept_id="c1") for i in range(4)])
-    assert len(blueprint.plans) == 1 or blueprint.gaps, "候选题被丢弃却没有任何缺口记录"
+    assert blueprint.complete is True
+    assert blueprint.plans[0].pretest_item_ids == ("i0", "i2")
 
 
 def test_blueprint_value_objects_are_frozen_and_slotted() -> None:

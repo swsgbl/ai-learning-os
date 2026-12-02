@@ -152,10 +152,13 @@ py-fsrs 6.3.2（`Scheduler()` 全默认：库内 `DEFAULT_PARAMETERS`、期望�
    8 次运行得到 8 组不同间隔（第二次复习 5–10 天、第五次 332–442 天）。这与
    `services/api/app/domain/review_schedule.py` docstring「复习数据可重算」的目标相抵触；
    要可重算需关闭 fuzz，或把扰动种子随 `memory_state` 落库。
-7. 首轮的「1 天」是把 FSRS 的 10 分钟学习步（`learning_steps=(1m, 10m)`）向下取整到 1 天的
-   结果；「答错回 1 天」同理（Again 回到 1 分钟/10 分钟步）。产品实际没有使用 FSRS 的
-   日内学习步。
-8. 现有 FSRS 测试只断言「间隔 ≥1、单调增长、答错回 1 天」，未钉住以上任何一条。
+7. Again / Hard / Good 的首轮「1 天」是把 FSRS 的日内学习步（新卡分别为 1 分钟 / 5.5 分钟 /
+   10 分钟，库默认 `learning_steps` 为 1 分钟 + 10 分钟）向下取整到 1 天的结果；「答错回
+   1 天」同理。**Easy 跳过学习步，首轮即约 8–9 天**（库内初始稳定度 8.296）。产品实际没有
+   使用 FSRS 的日内学习步。（迭代 2 更正：本条原写「首轮固定为 1 天」，漏了 Easy 这个
+   例外——由 `services/api/tests/test_review_schedule_characterization.py` 的特征化测试发现。）
+8. 迭代 1 之前的 FSRS 测试只断言「间隔 ≥1、单调增长、答错回 1 天」，未钉住以上任何一条；
+   迭代 2 起由上述特征化测试钉住现状（只记录，不改调度语义）。
 
 （第 1/4/6/7 条为本机用实际安装的 py-fsrs 6.3.2 实测；第 2/3/5 条的一手来源见
 `docs/audit/2026-12-02-independent-verification.md` §10。）

@@ -79,7 +79,13 @@ def test_classify_verdicts(tmp_path, monkeypatch) -> None:
     top_level = mod.top_level_directories(tracked)
 
     def verdict(token: str, line_text: str | None = None) -> str:
-        pointer = mod.classify("docs/a.md", 1, token, line_text or f"`{token}`", tracked, index, top_level)
+        text = line_text or f"`{token}`"
+        quoted = f"`{token}`"
+        start = text.index(quoted)
+        pointer = mod.classify(
+            "docs/a.md", 1, token, text, tracked, index, top_level,
+            before=text[:start], after=text[start + len(quoted):],
+        )
         assert pointer is not None, token
         return pointer.verdict
 
@@ -95,5 +101,25 @@ def test_classify_verdicts(tmp_path, monkeypatch) -> None:
     # 干净检出（CI）里本机文件不存在：已声明仍为本机证据，未声明即悬空
     assert verdict("pkg/gone.png", "`pkg/gone.png`（本机证据，不入库）") == "ok-declared-local"
     assert verdict("pkg/gone.png") == "dangling"
+    # 声明必须与指针本身相邻：同行别处的「不入库」（包括上一个指针的尾注）不能替它背书
+    assert verdict("pkg/gone.png", "`.verify/x/`（不入库）…… `pkg/gone.png`") == "dangling"
+    assert verdict("pkg/gone.png", "`.verify/x/`（不入库）；`pkg/gone.png`") == "dangling"
+    assert verdict("pkg/gone.png", "`.verify/x/` 不入库；`pkg/gone.png`") == "dangling"
+    # 认两种约定：指针之后的括注，或紧邻其前的引导词
+    assert verdict("pkg/gone.png", "gitignored `pkg/gone.png`") == "ok-declared-local"
+    assert verdict("pkg/gone.png", "不入库：`pkg/gone.png`") == "ok-declared-local"
+    # 邻近（本行或上一行）提到「分支」且无同名证据目录的 docs/… 是 git 分支名，不是路径
+    branch_args = ("docs/m14-9-ledger-backfill", "docs/m14-9-ledger-backfill`，基于 main", tracked, index, top_level)
+    assert mod.classify("docs/a.md", 1, branch_args[0], "分支 `docs/m14-9-ledger-backfill`", tracked, index,
+                        top_level, before="分支 ", after="，基于 main") is None
+    assert mod.classify("docs/a.md", 2, *branch_args, before="  ", after="`，基于 main",
+                        previous="M14-9 docs-only 切片（分支") is None
+    # 没有「分支」上下文、也没有同名证据目录的 docs/… 仍按悬空处理（防止把写错的证据目录当分支名放过）
+    assert mod.classify("docs/a.md", 2, "docs/m14-9-ledger-backfill", "`docs/m14-9-ledger-backfill`",
+                        tracked, index, top_level).verdict == "dangling"
+    # 扩展名列表不是路径
+    assert mod.is_path_pointer(".cer/.p7b/.p12", top_level) is False
+    # 声明为外部仓库的路径
+    assert verdict("cosyvoice/utils/onnx.py", "外部仓库 `cosyvoice/utils/onnx.py`") == "ok-external"
     assert verdict("pkg/") == "ok-root"
     assert verdict("pkg/absent/") == "dangling"
