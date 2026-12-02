@@ -25,12 +25,21 @@ import com.ailearningos.app.voice.TTS_STREAM_CHANNELS
 import com.ailearningos.app.voice.TTS_STREAM_FORMAT
 import com.ailearningos.app.voice.ttsStreamSampleRate
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
+import retrofit2.Call
+import retrofit2.Callback
 import retrofit2.Response
 
 /**
@@ -77,7 +86,16 @@ interface VoiceGateway {
 
 class VoiceRepository(
     private val apiProvider: ApiProvider,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : VoiceGateway {
+
+    /**
+     * 流式响应体的收尾（释放连接分配）。停止路径（打断/暂停/重听/离开页面）从主线程调
+     * [PcmStreamSource.close]，而 OkHttp 关闭未读完的响应体会先在**调用线程**读 socket
+     * 丢弃残余数据（主线程上读网络 = NetworkOnMainThreadException，真机实测闪退）——
+     * 所以 [close] 只 `Call.cancel()`，响应体挪到这里关。
+     */
+    private val closeScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
     override suspend fun providers(): VoiceProviders = withRemoteError {
         apiProvider.get().voiceProviders().toDomain()
@@ -143,8 +161,10 @@ class VoiceRepository(
     }
 
     override suspend fun openSpeechStream(text: String): PcmStreamSource {
+        // 同步 Call 而非挂起函数：源要一直持有它，停止时才能 cancel() 立即断流
+        val call = apiProvider.get().voiceSynthesizeStream(VoiceSynthesizeRequest(text = text))
         val response = try {
-            apiProvider.get().voiceSynthesizeStream(VoiceSynthesizeRequest(text = text))
+            call.awaitResponse()
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (cause: Throwable) {
@@ -152,18 +172,22 @@ class VoiceRepository(
             throw StreamNotStartedException(STREAM_NOT_STARTED_MESSAGE)
         }
         val body = response.body()
-        if (!response.isSuccessful || body == null) throw StreamNotStartedException(STREAM_NOT_STARTED_MESSAGE)
         // 线格式经响应头透出；不是本播放器认识的形态（或头缺席）= 不播，回落整段
-        val sampleRate = ttsStreamSampleRate(
-            format = response.headers()[HEADER_AUDIO_FORMAT],
-            channels = response.headers()[HEADER_AUDIO_CHANNELS],
-            sampleRate = response.headers()[HEADER_AUDIO_SAMPLE_RATE],
-        )
-        if (sampleRate == null) {
-            body.close() // Retrofit 2.11 的 Response 没有 close()：关闭响应体即释放连接
+        val sampleRate = if (response.isSuccessful && body != null) {
+            ttsStreamSampleRate(
+                format = response.headers()[HEADER_AUDIO_FORMAT],
+                channels = response.headers()[HEADER_AUDIO_CHANNELS],
+                sampleRate = response.headers()[HEADER_AUDIO_SAMPLE_RATE],
+            )
+        } else {
+            null
+        }
+        if (body == null || sampleRate == null) {
+            // 取消调用 = 断开连接：不读残余数据（这是调用方线程），也不留半开连接
+            call.cancel()
             throw StreamNotStartedException(STREAM_NOT_STARTED_MESSAGE)
         }
-        return HttpPcmStreamSource(response, sampleRate)
+        return HttpPcmStreamSource(call, body, sampleRate, ioDispatcher, closeScope)
     }
 
     override suspend fun reportTrace(
@@ -199,22 +223,52 @@ class VoiceRepository(
     }
 }
 
-/** HTTP 流式 PCM 源：每次 [read] 从响应体读一块（阻塞读移到 IO）；[close] 关闭响应并让阻塞中的读立即失败 */
-private class HttpPcmStreamSource(response: Response<okhttp3.ResponseBody>, override val sampleRate: Int) : PcmStreamSource {
+/**
+ * 同步 [Call] 的可取消等待（与 Retrofit 的 `Call.awaitResponse` 同款）：协程取消时立即
+ * cancel 调用——阻塞中的连接/等响应头马上失败，不留半开连接。调用方拿到 [Response] 的
+ * 同时仍持有 [Call]，之后可随时 `cancel()` 断流。
+ */
+private suspend fun <T> Call<T>.awaitResponse(): Response<T> = suspendCancellableCoroutine { continuation ->
+    continuation.invokeOnCancellation { cancel() }
+    enqueue(object : Callback<T> {
+        override fun onResponse(call: Call<T>, response: Response<T>) = continuation.resume(response) { _, _, _ ->
+            call.cancel() // 已取消：调用方拿不到响应，断开连接
+        }
 
-    /** 响应体只取一次：关闭后 body() 可能为 null，而读已关闭的流会抛 IOException（停止路径依赖这一点） */
-    private val body = checkNotNull(response.body())
+        override fun onFailure(call: Call<T>, t: Throwable) = continuation.resumeWith(Result.failure(t))
+    })
+}
+
+/**
+ * HTTP 流式 PCM 源：每次 [read] 从响应体读一块（阻塞读移到 [ioDispatcher]）；[close] 立即
+ * 断开连接并让阻塞中的读失败。
+ *
+ * 线程契约：[close] 会被主线程调用（打断/暂停/重听/离开页面的停止路径），所以只做
+ * `Call.cancel()`（内存写 + 关 socket，任意线程可调、不阻塞）；`ResponseBody.close()` 会
+ * 先在调用线程读 socket 丢弃残余数据——响应体的收尾交给 [closeScope]。
+ */
+private class HttpPcmStreamSource(
+    private val call: Call<ResponseBody>,
+    private val body: ResponseBody,
+    override val sampleRate: Int,
+    private val ioDispatcher: CoroutineDispatcher,
+    private val closeScope: CoroutineScope,
+) : PcmStreamSource {
 
     private val input = body.byteStream()
 
-    override suspend fun read(): ByteArray? = withContext(Dispatchers.IO) {
+    private val closed = AtomicBoolean(false)
+
+    override suspend fun read(): ByteArray? = withContext(ioDispatcher) {
         val buffer = ByteArray(READ_CHUNK_BYTES)
         val count = input.read(buffer)
         if (count < 0) null else if (count == buffer.size) buffer else buffer.copyOf(count)
     }
 
     override fun close() {
-        body.close()
+        if (!closed.compareAndSet(false, true)) return // 幂等：顶替/停止/finally 会多次调用
+        call.cancel()
+        closeScope.launch { runCatching { body.close() } }
     }
 
     private companion object {

@@ -2,46 +2,99 @@ package com.ailearningos.app.data
 
 import com.ailearningos.app.core.AppError
 import com.ailearningos.app.core.AppErrorKind
+import com.ailearningos.app.data.remote.AiosApi
+import com.ailearningos.app.data.remote.AiosJson
 import com.ailearningos.app.testutil.FakeSettingsStore
 import com.ailearningos.app.testutil.FakeTokenStore
+import com.ailearningos.app.voice.StreamNotStartedException
+import com.ailearningos.app.voice.TTS_STREAM_END_MARKER
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.runTest
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.Interceptor
+import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
+import okio.BufferedSource
+import okio.ForwardingSource
+import okio.buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 /**
  * M12-03 语音仓储：端点契约（方法/路径/查询参数/请求体/multipart/二进制响应）
  * 与错误映射（401/404/409/422/5xx/网络）。全部走 MockWebServer fixture
  * （显式绑 loopback）；fixture 值为显式假值，不触网。
+ *
+ * 流式合成（渐进播放）另有一组线程契约用例：停止路径从主线程调 `close()`，而 OkHttp
+ * 关闭未读完的响应体会先在调用线程读 socket——真机实测即 NetworkOnMainThreadException
+ * 闪退。fixture 里的 [BodyThreadGuard] 记录响应体被哪个线程读/关，充当这层守卫。
  */
 class VoiceRepositoryTest {
 
     private lateinit var server: MockWebServer
     private lateinit var repository: VoiceRepository
+    private lateinit var guard: BodyThreadGuard
+    private lateinit var cancels: CancelRecorder
+    private lateinit var worker: java.util.concurrent.ExecutorService
 
     @Before
     fun setUp() {
         server = MockWebServer()
         server.start(java.net.InetAddress.getLoopbackAddress(), 0)
         val tokenCache = SessionTokenCache(FakeTokenStore())
+        guard = BodyThreadGuard()
+        cancels = CancelRecorder()
+        // 仓储的 IO 落在一条专用工作线程上：调用方线程（测试线程）≠ 读/关响应体的线程
+        worker = Executors.newSingleThreadExecutor { Thread(it, "voice-io-worker") }
         val apiProvider = ApiProvider(
             config = ApiConfigProvider(
                 settingsStore = FakeSettingsStore("http://127.0.0.1:${server.port}/"),
                 allowInsecureHttp = true,
             ),
             tokenCache = tokenCache,
+            apiFactory = { baseUrl, _ ->
+                Retrofit.Builder()
+                    .baseUrl(baseUrl)
+                    .client(
+                        OkHttpClient.Builder()
+                            .addInterceptor(guard)
+                            .eventListener(cancels)
+                            .build(),
+                    )
+                    .addConverterFactory(AiosJson.asConverterFactory("application/json".toMediaType()))
+                    .build()
+                    .create(AiosApi::class.java)
+            },
         )
-        repository = VoiceRepository(apiProvider)
+        repository = VoiceRepository(apiProvider, ioDispatcher = worker.asCoroutineDispatcher())
     }
 
     @After
     fun tearDown() {
         server.shutdown()
+        worker.shutdownNow()
     }
 
     private fun jsonResponse(body: String, code: Int = 200) = MockResponse()
@@ -315,6 +368,155 @@ class VoiceRepositoryTest {
         server.enqueue(jsonResponse("""{"detail":"cloud TTS 端点返回 HTTP 503"}""", code = 502))
         val error = runCatching { repository.synthesize("读题") }.exceptionOrNull()
         assertTrue(error is AppError && error.kind == AppErrorKind.SERVER)
+    }
+
+    // ---------- openSpeechStream（流式渐进播放）：读得对、停得下、停在线程契约内 ----------
+
+    /** 服务端 synthesize_stream 的线格式：chunked PCM16LE/mono + 尾部结束标记，形态经 X-Audio-* 头透出 */
+    private fun streamResponse(body: ByteArray, code: Int = 200, audioHeaders: Boolean = true) = MockResponse()
+        .setResponseCode(code)
+        .apply {
+            if (audioHeaders) {
+                setHeader("X-Audio-Format", "pcm_s16le")
+                setHeader("X-Audio-Channels", "1")
+                setHeader("X-Audio-Sample-Rate", "24000")
+            }
+        }
+        .setChunkedBody(Buffer().write(body), STREAM_CHUNK_BYTES)
+
+    @Test
+    fun `openSpeechStream posts text and reads chunked pcm through the end marker`() = runTest {
+        val payload = ByteArray(48_000) { (it % 251).toByte() } + TTS_STREAM_END_MARKER
+        server.enqueue(streamResponse(payload))
+        val source = repository.openSpeechStream("读题")
+        assertEquals(24_000, source.sampleRate)
+        val received = mutableListOf<ByteArray>()
+        while (true) {
+            val chunk = source.read() ?: break
+            received.add(chunk)
+        }
+        assertTrue(received.fold(ByteArray(0)) { acc, chunk -> acc + chunk }.contentEquals(payload))
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/voice/synthesize/stream", request.path)
+        assertEquals("""{"text":"读题"}""", request.body.readUtf8())
+        source.close()
+    }
+
+    @Test
+    fun `openSpeechStream close on the calling thread cancels the call and never touches the body there`() = runTest {
+        val caller = Thread.currentThread()
+        server.enqueue(streamResponse(ByteArray(256_000))) // 远未读完的流
+        val source = repository.openSpeechStream("读题")
+        assertNotNull(source.read())
+
+        source.close() // 主线程的停止路径：打断 / 暂停 / 重听 / 离开页面
+
+        assertEquals("停止 = 取消调用（断开连接，阻塞中的读立即失败）", 1, cancels.count.get())
+        guard.bodyClosed.await()
+        assertNotEquals("响应体只能在 IO 线程上关：close() 会先读 socket 丢弃残余数据", caller, guard.closedOn)
+        val afterClose = runCatching { source.read() }
+        assertTrue("关闭后不再有音频：读要么结束要么失败", afterClose.getOrNull() == null || afterClose.isFailure)
+    }
+
+    @Test
+    fun `openSpeechStream close before any read also cancels the call`() = runTest {
+        val caller = Thread.currentThread()
+        server.enqueue(streamResponse(ByteArray(256_000)))
+        val source = repository.openSpeechStream("读题")
+
+        source.close() // 流刚打开就被顶替/停止：还没起播、没读过
+
+        assertEquals(1, cancels.count.get())
+        guard.bodyClosed.await()
+        assertNotEquals(caller, guard.closedOn)
+    }
+
+    @Test
+    fun `openSpeechStream close is idempotent across stop and finally`() = runTest {
+        server.enqueue(streamResponse(ByteArray(256_000)))
+        val source = repository.openSpeechStream("读题")
+        source.close()
+        source.close() // 停止路径之后，播放编排的 finally 会再关一次
+        guard.bodyClosed.await()
+        assertEquals(1, cancels.count.get())
+    }
+
+    @Test
+    fun `openSpeechStream non-2xx is not started and never touches the error body on the caller thread`() = runTest {
+        val caller = Thread.currentThread()
+        server.enqueue(streamResponse("""{"detail":"no stream"}""".toByteArray(), code = 404))
+        val error = runCatching { repository.openSpeechStream("读题") }.exceptionOrNull()
+        assertTrue(error is StreamNotStartedException)
+        assertEquals("错误响应同样取消调用：不留半开连接", 1, cancels.count.get())
+        // 非 2xx 的响应体由 Retrofit 在 OkHttp 调度线程上缓冲并关闭（parseResponse），
+        // 调用线程只拿到内存里的副本——这条路径天然安全，断言它保持如此
+        assertTrue("错误体不该在调用线程上读/关", guard.closedOn == null || guard.closedOn !== caller)
+    }
+
+    @Test
+    fun `openSpeechStream unknown audio headers is not started and cancels the call`() = runTest {
+        server.enqueue(streamResponse(ByteArray(256_000), audioHeaders = false))
+        val error = runCatching { repository.openSpeechStream("读题") }.exceptionOrNull()
+        assertTrue(error is StreamNotStartedException)
+        assertEquals(1, cancels.count.get())
+        assertNull(guard.closedOn)
+    }
+
+    @Test
+    fun `openSpeechStream cancelled while waiting for headers cancels the call`() = runTest {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { repository.openSpeechStream("读题") }
+
+        pending.cancelAndJoin()
+
+        assertTrue(pending.isCancelled)
+        assertEquals("协程取消 = 立即 cancel 调用，不留半开连接", 1, cancels.count.get())
+    }
+
+    /** 记录响应体在哪个线程被关闭——OkHttp 的 `ResponseBody.close()` 在这个线程上读 socket */
+    private class BodyThreadGuard : Interceptor {
+
+        val bodyClosed = CompletableDeferred<Unit>()
+
+        @Volatile
+        var closedOn: Thread? = null
+            private set
+
+        override fun intercept(chain: Interceptor.Chain): Response {
+            val response = chain.proceed(chain.request())
+            val body = response.body ?: return response
+            val guarded = object : ForwardingSource(body.source()) {
+                override fun close() {
+                    closedOn = Thread.currentThread()
+                    bodyClosed.complete(Unit)
+                    super.close()
+                }
+            }.buffer()
+            return response.newBuilder()
+                .body(object : ResponseBody() {
+                    override fun contentType(): MediaType? = body.contentType()
+
+                    override fun contentLength(): Long = body.contentLength()
+
+                    override fun source(): BufferedSource = guarded
+                })
+                .build()
+        }
+    }
+
+    /** OkHttp 的 `EventListener.canceled`：`Call.cancel()` 的权威计数 */
+    private class CancelRecorder : EventListener() {
+
+        val count = AtomicInteger()
+
+        override fun canceled(call: Call) {
+            count.incrementAndGet()
+        }
+    }
+
+    private companion object {
+        const val STREAM_CHUNK_BYTES = 8 * 1024
     }
 
     // ---------- trace ----------

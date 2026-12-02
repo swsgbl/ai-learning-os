@@ -2,7 +2,7 @@ package com.ailearningos.app.data.remote
 
 import okhttp3.MultipartBody
 import okhttp3.ResponseBody
-import retrofit2.Response
+import retrofit2.Call
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -152,10 +152,12 @@ interface AiosApi {
     suspend fun voiceSynthesize(@Body body: VoiceSynthesizeRequest): ResponseBody
 
     /** 渐进播放：PCM16LE/mono 逐块返回，**最后一个块是结束标记（非音频）**；
-     *  形态经 X-Audio-* 头透出。返回 [Response]：非 2xx 不抛，由调用方按「未能开始」回落整段 */
+     *  形态经 X-Audio-* 头透出。返回同步 [Call]（不挂起）：调用方持有它才能用 `cancel()`
+     *  立即断开流——`ResponseBody.close()` 会先在调用线程读 socket 丢弃残余数据，
+     *  而停止路径来自主线程。非 2xx 不抛，由调用方按「未能开始」回落整段 */
     @Streaming
     @POST("api/v1/voice/synthesize/stream")
-    suspend fun voiceSynthesizeStream(@Body body: VoiceSynthesizeRequest): Response<ResponseBody>
+    fun voiceSynthesizeStream(@Body body: VoiceSynthesizeRequest): Call<ResponseBody>
 
     @POST("api/v1/voice/trace")
     suspend fun voiceTrace(@Body body: VoiceTraceRequest): VoiceTraceResponse

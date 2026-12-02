@@ -1,5 +1,8 @@
 package com.ailearningos.app.ui
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import com.ailearningos.app.core.AppError
 import com.ailearningos.app.core.AppErrorKind
@@ -501,6 +504,26 @@ class VoiceViewModelTest {
 
         assertEquals("WAITING_ANSWER", live(model).status)
         assertEquals(1, playback.stopCalls)
+    }
+
+    @Test
+    fun `leaving the screen stops playback immediately`() = runVoiceTest {
+        val store = ViewModelStore()
+        val model = ViewModelProvider(
+            store,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    newViewModel(VoiceEntry.Start("functions-basics")) as T
+            },
+        )[VoiceViewModel::class.java]
+        model.sendCommand("start_reading")
+        assertEquals("WAITING_ANSWER", live(model).status)
+        assertEquals(0, playback.stopCalls)
+
+        store.clear() // 返回键离开语音页：作用域取消之后调 onCleared
+
+        assertEquals("离开页面 = 立即停播（不等在途流让出、不把已写入的音频播完）", 1, playback.stopCalls)
     }
 
     // ---------- 录音（真实 ASR 代理链） ----------

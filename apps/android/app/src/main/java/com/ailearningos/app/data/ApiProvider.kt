@@ -36,6 +36,8 @@ class ApiConfigProvider(
 class ApiProvider(
     private val config: ApiConfigProvider,
     private val tokenCache: SessionTokenCache,
+    /** 装配点（测试可注入带观测的 OkHttp 客户端；生产用 [ApiClientFactory]） */
+    private val apiFactory: (baseUrl: String, tokenProvider: () -> String?) -> AiosApi = ApiClientFactory::create,
 ) {
     @Volatile
     private var cached: Pair<String, AiosApi>? = null
@@ -43,7 +45,7 @@ class ApiProvider(
     suspend fun get(): AiosApi {
         val baseUrl = config.resolve()
         cached?.let { (url, api) -> if (url == baseUrl) return api }
-        val api = ApiClientFactory.create(baseUrl) { tokenCache.peek() }
+        val api = apiFactory(baseUrl) { tokenCache.peek() }
         cached = baseUrl to api
         return api
     }
