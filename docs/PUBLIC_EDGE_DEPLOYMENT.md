@@ -856,6 +856,26 @@ docker compose -f infra/docker-compose.yml --profile local up -d --build
 # 验证：https://api.example.com/health 200；Web 首页可登录；跨源 cookie 生效
 ```
 
+**镜像切换后同步 drift-watch 锚点（必须；2026-12-02 补）**：
+`tools/ops/production_drift_watch.py` 每 15 分钟只读校验「生产在跑镜像 ==
+`EXPECTED_ANCHORS` 常量」。锚点是**有意切换后的已批准事实**，不是历史纪念——切换后
+不同步，检测器就从那一刻起恒 drift=true（2026-09-27 公网上线后正是如此：连续 66 天、
+6036 份报告常红，真实漂移被淹没；见 `docs/evidence/drift-watch-anchors-2026-12/README.md`）。
+
+```bash
+# ① 切换后立即真跑一次（只读）。有意切换但锚点尚未同步 → 预期 drift=true，
+#    原因应当只有 image-tag-mismatch / image-digest-mismatch；出现别的理由先处理别的
+python tools/ops/production_drift_watch.py --execute --confirm "EXECUTE READ-ONLY PRODUCTION DRIFT WATCH"
+# ② 同一次变更里更新 tools/ops/production_drift_watch.py：EXPECTED_ANCHORS 的 tag +
+#    digest_hex，以及 ANCHOR_RELEASE_LABEL
+#    tag    = infra/env.production-recovery 的 AIOS_IMAGE_TAG / AIOS_WEB_IMAGE_TAG
+#    digest = 报告里的 running_digest（= docker image inspect --format {{.Id}} aios/<svc>:<tag>）
+#    tools/ops/README.md 的锚点段落同步改（契约测试交叉 pin 三处一致）→ PR
+# ③ 合并后由主检出再跑一次 ①：预期 drift=false、exit 0，记入发布证据
+```
+
+`drift=false` 只表示本轮锚点吻合；之后健康检查失败或镜像被替换都会重新点亮 drift。
+
 fail-closed 提醒：`AIOS_BIND_IP` 非 loopback 时 API 启动强制生产校验；
 CORS 不得放宽为 `*`（preflight 断言精确回显）；cookie 非 Secure/SameSite=None
 组合会被 preflight 判 FAIL。

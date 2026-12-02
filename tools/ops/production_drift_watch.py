@@ -1,7 +1,11 @@
 #!/usr/bin/env python
 """M14-127 production drift watch：只读校验生产栈运行镜像是否仍锚定
-M14-124 已批准发布镜像（补 M14-124 生产切换后「健康监控不校验发布镜像
-锚点」的运维缺口）。
+已批准的生产发布镜像（M14-124 落地时补「健康监控不校验发布镜像锚点」的
+运维缺口）。锚点是**会变的已批准事实**：每次有意切换生产镜像，必须在同一次
+变更里同步 EXPECTED_ANCHORS——2026-09-27 公网上线后锚点没跟着改，检测器
+连续 66 天、6036 份报告恒 drift=true，真实漂移被常红淹没（见
+docs/evidence/drift-watch-anchors-2026-12/README.md；流程见
+docs/PUBLIC_EDGE_DEPLOYMENT.md §8「镜像切换后同步 drift-watch 锚点」）。
 
 设计（与 tools/ops/production_monitor.py 同款纪律：单文件、纯标准库、
 零第三方依赖；子进程经 Runner 注入 + 只读白名单门，UTC 时间经 Clock
@@ -24,11 +28,12 @@ supervisor 在获准窗口运行）：
   .Image 运行镜像 ID 四事实）；
   ③ API/Web 锚点镜像 ``docker image inspect --format {{.Id}}``（本地
   tag → image ID 解析，抓「tag 被移到新镜像」的漂移）。
-- 镜像锚点（M14-124 已批准、烘烤为常量，绝不取自请求/env/文件）：
-  API ``aios/api:m14-124-production`` =
-  ``sha256:c99e28c905208bffbc1576f0c5c9e042af18fd356881cee967078ee38323781f``；
-  Web ``aios/web:m14-124-production`` =
-  ``sha256:d596f0c726ab690359b196a3c3911f9842b94218b4361ee452413d420a38194b``。
+- 镜像锚点（已批准的生产发布镜像、烘烤为常量，绝不取自请求/env/文件；
+  当前批次见 ANCHOR_RELEASE_LABEL）：
+  API ``aios/api:m21-production-v1`` =
+  ``sha256:e7aae51537b1b3962f3ce82372dcca226e1ebc9b4085bc03c98866b7796ddb12``；
+  Web ``aios/web:m22-production-v1`` =
+  ``sha256:7c1e9f4d984255ded16475baa36648569eceb4febb48efbb8906e541bfc8a26b``。
 - digest fail-closed：运行镜像 ID 与 tag 解析 ID 都必须是
   ``sha256:<64 位小写 hex>`` 精确形态且逐字符等于锚点 digest——**tag
   相同绝不冒充 digest 通过**；digest 无法取得/不可解析（容器 inspect
@@ -113,7 +118,7 @@ COMPOSE_PS_TIMEOUT_SECONDS = 60.0
 INSPECT_TIMEOUT_SECONDS = 30.0
 
 
-# ---------------------------------------------------------------- 镜像锚点（M14-124 已批准，常量烘烤）
+# ------------------------------------------------- 镜像锚点（已批准的生产发布镜像，常量烘烤）
 
 #: digest 严格形态：sha256: + 恰 64 位小写 hex
 _DIGEST_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
@@ -132,18 +137,24 @@ class ImageAnchor:
         return f"sha256:{self.digest_hex}"
 
 
-#: M14-124 生产切换已批准并实证的镜像锚点（证据：
-#: docs/evidence/m14-124-production-cutover/README.md §1/§4）
+#: 锚点批次标签（进报告；与 EXPECTED_ANCHORS 同步改）
+ANCHOR_RELEASE_LABEL = "2026-12-02 m21-production-v1 / m22-production-v1"
+
+#: 已批准并实证的生产镜像锚点。每次有意切换 api/web 镜像后必须同步（tag 取自
+#: infra/env.production-recovery 的 AIOS_IMAGE_TAG / AIOS_WEB_IMAGE_TAG，digest =
+#: `docker image inspect --format {{.Id}}`，与 execute 报告 running_digest 同源）。
+#: 当前批次证据：docs/evidence/drift-watch-anchors-2026-12/README.md；
+#: 历史批次：docs/evidence/m14-124-production-cutover/README.md §1/§4
 EXPECTED_ANCHORS: dict[str, ImageAnchor] = {
     "api": ImageAnchor(
         service="api",
-        tag="aios/api:m14-124-production",
-        digest_hex="c99e28c905208bffbc1576f0c5c9e042af18fd356881cee967078ee38323781f",
+        tag="aios/api:m21-production-v1",
+        digest_hex="e7aae51537b1b3962f3ce82372dcca226e1ebc9b4085bc03c98866b7796ddb12",
     ),
     "web": ImageAnchor(
         service="web",
-        tag="aios/web:m14-124-production",
-        digest_hex="d596f0c726ab690359b196a3c3911f9842b94218b4361ee452413d420a38194b",
+        tag="aios/web:m22-production-v1",
+        digest_hex="7c1e9f4d984255ded16475baa36648569eceb4febb48efbb8906e541bfc8a26b",
     ),
 }
 for _anchor in EXPECTED_ANCHORS.values():
@@ -717,7 +728,7 @@ REPORT_BOUNDARIES: tuple[str, ...] = (
     ),
     (
         "zero network and zero environment-variable reads; the image anchors"
-        " are the M14-124 approved values baked as constants and are never"
+        " are the approved production release values baked as constants and are never"
         " taken from requests, env, or files"
     ),
     (
@@ -795,7 +806,7 @@ def render_markdown(report: dict[str, object]) -> str:
     ]
     anchors = config.get("anchors")
     if isinstance(anchors, dict):
-        lines.append("- 锚点（M14-124 已批准，常量烘烤）：")
+        lines.append(f"- 锚点（已批准的生产发布镜像，常量烘烤；{ANCHOR_RELEASE_LABEL}）：")
         for service, anchor in anchors.items():
             assert isinstance(anchor, dict)
             lines.append(f"  - {service}: `{anchor['expected_tag']}` = `{anchor['expected_digest']}`")
@@ -918,7 +929,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="production_drift_watch.py",
         description=("M14-127 production drift watch：只读校验生产栈七服务健康与"
-                     " API/Web 运行镜像是否仍锚定 M14-124 已批准 tag+sha256 digest"
+                     " API/Web 运行镜像是否仍锚定已批准发布镜像的 tag+sha256 digest"
                      "（默认 plan 零采集；execute 需旗标+精确确认短语；digest "
                      "fail-closed，tag 相同绝不冒充 digest 通过；drift=true 非零退出）"),
     )
