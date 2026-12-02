@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from app.domain.assessment_blueprint import (
@@ -108,3 +110,58 @@ def test_blueprint_items_by_phase() -> None:
     assert len(pre) == 4 and len(post) == 4
     with pytest.raises(ValueError):
         blueprint_items(bp, "practice")
+
+
+# ------------------------------------------------ 独立复核 2026-12：变异存活者反推的边界
+# 以下用例由 services/api/scripts/mutation_probe.py 的存活变异体反推：complete/partial 的
+# 精确边界、奇偶交错分配规则、难度缺省值、值对象不变量此前均未被断言。
+
+
+def test_complete_requires_exactly_two_items_per_phase_per_concept() -> None:
+    """complete 的边界恰为每概念 2×per_phase 道：4 道 → complete 且无 gaps；3 道 → partial + gap。"""
+    complete = build_blueprint(_pool("c1", 4))
+    assert complete.complete is True
+    assert complete.gaps == ()
+    assert complete.plans[0].complete is True
+
+    partial = build_blueprint(_pool("c1", 3))
+    assert partial.complete is False
+    assert len(partial.gaps) == 1
+    assert partial.plans[0].complete is False
+
+
+def test_alternating_assignment_pairs_each_phase_with_every_other_difficulty_rank() -> None:
+    """难度配平的精确规则：按难度排序后偶数位进前测、奇数位进后测。"""
+    ordered = [
+        CandidateItem(item_id=f"i{i}", concept_id="c1", difficulty=i + 1, question_type="mcq")
+        for i in range(4)
+    ]
+    plan = build_blueprint(ordered).plans[0]
+    assert plan.pretest_item_ids == ("i0", "i2")
+    assert plan.posttest_item_ids == ("i1", "i3")
+
+
+def test_candidate_item_difficulty_defaults_to_middle() -> None:
+    """缺省难度为中间档 3（难度配平的输入缺省——不能悄悄漂移）。"""
+    assert CandidateItem(item_id="i", concept_id="c").difficulty == 3
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="已知缺口（独立复核 2026-12，见 docs/audit/2026-12-02-independent-verification.md）："
+    "CandidateItem 缺省题型 'single' 不在客观题白名单内，缺省构造的候选题被静默丢弃",
+)
+def test_default_constructed_candidate_can_enter_a_blueprint() -> None:
+    """想要成立的性质：用缺省题型构造的候选题应能进入蓝图，而不是无声消失。"""
+    blueprint = build_blueprint([CandidateItem(item_id=f"i{i}", concept_id="c1") for i in range(4)])
+    assert len(blueprint.plans) == 1 or blueprint.gaps, "候选题被丢弃却没有任何缺口记录"
+
+
+def test_blueprint_value_objects_are_frozen_and_slotted() -> None:
+    """CandidateItem / ConceptPlan / Blueprint 是值对象：不可变、无 __dict__。"""
+    blueprint = build_blueprint(_pool("c1", 4))
+    item = CandidateItem(item_id="i", concept_id="c1")
+    for value, field_name in ((item, "difficulty"), (blueprint.plans[0], "complete"), (blueprint, "complete")):
+        assert not hasattr(value, "__dict__")
+        with pytest.raises(FrozenInstanceError):
+            setattr(value, field_name, True)

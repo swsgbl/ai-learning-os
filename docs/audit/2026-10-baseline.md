@@ -27,9 +27,9 @@
 |---|---|---|
 | LearningContract（可观察能力目标/范围/排除项/成功标准） | **planned** | 全仓无 `learning_contract` 表/模型/API |
 | Sprint 状态机（暂停/恢复/失败恢复/计划版本） | **planned** | 无 Sprint 领域对象；course_generation_drafts 是单次管线非状态机 |
-| LearningEvent（幂等键/审计/trace） | **partial** | exams.py 有考试事件顺序；`domain/student_state.py` 消费「答题事件」做投影，但无正式 LearningEvent 表与幂等键 |
+| LearningEvent（幂等键/审计/trace） | **partial** | exams.py 有考试事件顺序；`services/api/app/domain/student_state.py` 消费「答题事件」做投影，但无正式 LearningEvent 表与幂等键 |
 | Attempt 证据（信心/耗时/提示数/独立/延迟/迁移标记/错误类型） | **partial** | exam events 记录答案与得分；**信心、提示使用、独立/延迟/迁移标记、错误类型标签均未记录** |
-| 概念掌握度 ConceptMastery（多状态可重算） | **partial** | `student_state.py` 有 mastery 标量（指数逼近 α/β 权重 + 遗忘风险 τ），事件可重放重算——是标量非 `unknown→emerging→practicing→provisional→mastered→at_risk` 证据状态机 |
+| 概念掌握度 ConceptMastery（多状态可重算） | **partial** | `services/api/app/domain/student_state.py` 有 mastery 标量（指数逼近 α/β 权重 + 遗忘风险 τ），事件可重放重算——是标量非 `unknown→emerging→practicing→provisional→mastered→at_risk` 证据状态机 |
 | MasteryEvidence（证据→Attempt→概念可追溯） | **planned** | 无独立证据对象；mastery 由事件直接推导无中间证据层 |
 | 前测/等值后测蓝图（题目-能力-概念映射、平行题） | **partial** | 题目有 knowledge 概念关联（LLM 课程 concept_id=llm:N）；**无蓝图对象、无等值题生成、后测复用原题** |
 | 主动回忆/渐隐支架/交错练习/迁移题教学协议 | **planned** | 学习视图（M15-024）有「章节目标→解释→练习」线性结构；无先尝试后解释、无 worked example 渐隐、无交错调度、无迁移题 |

@@ -48,16 +48,17 @@ NODE24_MAJOR = 7
 # 本切片明确不升级 upload-artifact（保持 v4）。
 UPLOAD_ARTIFACT_MAJOR = 4
 
-# 每个 workflow 中各目标 action 的预期出现次数（ci 五个 job 各一次
-# checkout（web/api/docker/android/release-tools），setup-node 仅 web job，
-# setup-python 分别在 api 与 release-tools 两个 job；RC 单 job）。
+# 每个 workflow 中各目标 action 的预期出现次数（ci 六个 job 各一次
+# checkout（web/api/mutation-ratchet/docker/android/release-tools），setup-node 仅 web job，
+# setup-python 分别在 api、mutation-ratchet 与 release-tools 三个 job；RC 单 job）。
+# 独立复核 2026-12：mutation-ratchet（变异分数棘轮）为新增 job，契约同步显式更新。
 # setup-java 不在此映射——它钉 v6（上游真实最高主版本），
 # 由下方独立契约锁定，不随 node24 v7 批量断言。
 EXPECTED_USES = {
     CI_WORKFLOW: {
-        "actions/checkout": 5,
+        "actions/checkout": 6,
         "actions/setup-node": 1,
-        "actions/setup-python": 2,
+        "actions/setup-python": 3,
     },
     RC_WORKFLOW: {
         "actions/checkout": 1,
@@ -84,7 +85,7 @@ ANDROID_GRADLE_TASKS = ("testDebugUnitTest", "lintDebug", "assembleDebug")
 # workflow 全部 job 钉定 ubuntu-24.04，杜绝 latest 标签漂移。
 RUNNER_LABEL = "ubuntu-24.04"
 EXPECTED_JOBS = {
-    CI_WORKFLOW: {"web", "api", "docker", "android", "release-tools"},
+    CI_WORKFLOW: {"web", "api", "mutation-ratchet", "docker", "android", "release-tools"},
     RC_WORKFLOW: {"build-release-candidate"},
 }
 

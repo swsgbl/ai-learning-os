@@ -465,11 +465,14 @@ def _format_cert_dn(dn: Any) -> str:
     return ", ".join(rdns)
 
 
-def tls_probe(endpoint: Endpoint, timeout: float = 10.0) -> dict[str, Any]:
+def tls_probe(
+    endpoint: Endpoint, timeout: float = 10.0, *, now: datetime | None = None
+) -> dict[str, Any]:
     """TLS 探测：默认验证上下文（受信 CA + 域名匹配），并返回证书事实。
 
     任何证书问题（自签/过期/链不完整/主机名不匹配）都会抛
     ssl.SSLError/CertificateError——调用方转为 FAIL。
+    now 仅供测试注入固定时钟（剩余天数断言不随日历漂移）；生产缺省取当前 UTC。
     """
     context = ssl.create_default_context()
     with (
@@ -481,7 +484,7 @@ def tls_probe(endpoint: Endpoint, timeout: float = 10.0) -> dict[str, Any]:
     remain_days: int | None = None
     if not_after:
         expires = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
-        remain_days = (expires - datetime.now(timezone.utc)).days
+        remain_days = (expires - (now or datetime.now(timezone.utc))).days
     return {
         "subject": _format_cert_dn(cert.get("subject")),
         "issuer": _format_cert_dn(cert.get("issuer")),
