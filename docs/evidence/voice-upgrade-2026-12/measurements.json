@@ -74,6 +74,59 @@
       "four_second_burst_takes_s": [1.95, 2.63],
       "shorter_texts_probe_runs_8_required_lead_ms_median_max": {"short": [-856, -85], "medium": [36, 200], "long": [309, 604]}
     },
+    "constant_2s_hop_50_50_production_like_for_like": {
+      "where": "生产 bridge 8011（#519 部署后的缺省 50/50，启动日志 stream hop tokens (first/max): 50/50），入库工具 voice_latency_bench.py --cadence，runs=6，文本与上一栏相同（工具缺省的 SQL 题干）——同口径对照",
+      "short_30chars": {
+        "audio_s": 7.2,
+        "whole_wav_ms": 3733,
+        "stream_first_byte_ms": 1904,
+        "stream_total_ms": 3477,
+        "bursts_s_run1": [
+          2.36,
+          2.0,
+          1.96
+        ],
+        "required_lead_ms_max": -938,
+        "required_lead_ms_median": -1146
+      },
+      "medium_65chars": {
+        "audio_s": 13.6,
+        "whole_wav_ms": 7185,
+        "stream_first_byte_ms": 1887,
+        "stream_total_ms": 9027,
+        "bursts_s_run1": [
+          2.36,
+          2.0,
+          2.0,
+          2.0,
+          2.0,
+          2.0,
+          2.0,
+          0.48
+        ],
+        "required_lead_ms_max": -1081,
+        "required_lead_ms_median": -1138
+      },
+      "long_92chars": {
+        "audio_s": 18.2,
+        "whole_wav_ms": 9051,
+        "stream_first_byte_ms": 2019,
+        "stream_total_ms": 11166,
+        "bursts_s_run1": [
+          2.36,
+          2.0,
+          2.0,
+          2.0,
+          2.0,
+          0.56,
+          2.36,
+          2.0,
+          0.76
+        ],
+        "required_lead_ms_max": -840,
+        "required_lead_ms_median": -932
+      }
+    },
     "constant_2s_hop_50_50": {
       "where": "临时实例 18011（本迭代的桥接代码，缺省 50/50），探针 httpx iter_bytes，runs=6，文本见 README §7.2；与生产实例共存于同一 GPU（两者均空闲）",
       "short": {"audio_s": 2.3, "first_byte_ms": 1430, "total_ms": 1430, "bursts_s_run1": [2.36]},
