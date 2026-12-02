@@ -258,6 +258,7 @@ class VoiceViewModelTest {
         val value = live(model)
         assertEquals("READING_QUESTION", value.status)
         assertNotNull("出声后的中断必须可见", value.ttsError)
+        assertEquals("中断原因要具体（音频引擎自带的面向用户文案）", "语音流中断，可点击重试，或直接点选项作答", value.ttsError)
         assertTrue("出声后不回落整段（已经读了一半，不重播）", gateway.synthesizeTexts.isEmpty())
         assertTrue(gateway.commands.none { it.second == "question_read" })
     }
@@ -299,6 +300,7 @@ class VoiceViewModelTest {
         val value = live(model)
         assertEquals("READING_QUESTION", value.status)
         assertNotNull("播报失败必须可见", value.ttsError)
+        assertEquals("回落整段时 API 的失败要具体", "服务暂时不可用，请稍后重试；可点击重试，或直接点选项作答", value.ttsError)
         assertTrue(gateway.commands.none { it.second == "question_read" })
 
         // 重试播报恢复链路（synthesize 恢复成功）
@@ -309,6 +311,19 @@ class VoiceViewModelTest {
     }
 
     @Test
+    fun `network failure during wav fallback says so instead of generic playback failure`() = runVoiceTest {
+        gateway.synthesizeResult = Result.failure(AppError(AppErrorKind.NETWORK))
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+
+        model.sendCommand("start_reading")
+
+        val value = live(model)
+        assertEquals("READING_QUESTION", value.status)
+        assertEquals("无法连接 API，请检查网络后重试；可点击重试，或直接点选项作答", value.ttsError)
+        assertTrue(gateway.commands.none { it.second == "question_read" })
+    }
+
+    @Test
     fun `playback failure shows retryable error and skip path advances manually`() = runVoiceTest {
         playback.playError = IllegalStateException("track died")
         val model = newViewModel(VoiceEntry.Start("functions-basics"))
@@ -316,10 +331,39 @@ class VoiceViewModelTest {
         model.sendCommand("start_reading")
 
         assertEquals("READING_QUESTION", live(model).status)
-        assertNotNull(live(model).ttsError)
+        assertEquals(
+            "未知异常用通用文案，不把异常文本透给用户",
+            "语音播报失败，可点击重试，或直接点选项作答",
+            live(model).ttsError,
+        )
 
         model.sendCommand("question_read") // 用户手动推进（跳过播报）
         assertEquals("READING_OPTIONS", live(model).status)
+    }
+
+    @Test
+    fun `announce failure message keeps engine wording and adds the retry hint to api wording`() {
+        val hint = "可点击重试，或直接点选项作答"
+        // 音频引擎文案已带后半句：原样
+        assertEquals(
+            "语音流中断，可点击重试，或直接点选项作答",
+            com.ailearningos.app.ui.voice.announceFailureMessage(AudioEngineException("语音流中断，可点击重试，或直接点选项作答")),
+        )
+        // API 文案没带后半句：补上，用分号隔开
+        assertEquals(
+            "登录状态已失效，请重新登录；$hint",
+            com.ailearningos.app.ui.voice.announceFailureMessage(AppError(AppErrorKind.UNAUTHORIZED)),
+        )
+        assertEquals(
+            "API 地址未配置或无效，请在设置中修改；$hint",
+            com.ailearningos.app.ui.voice.announceFailureMessage(AppError(AppErrorKind.BAD_CONFIG)),
+        )
+        // 未知异常：通用文案，绝不透出 cause.message
+        assertEquals(
+            "语音播报失败，$hint",
+            com.ailearningos.app.ui.voice.announceFailureMessage(IllegalStateException("track died / 10.0.0.5:8000")),
+        )
+        assertEquals("语音播报失败，$hint", com.ailearningos.app.ui.voice.announceFailureMessage(RuntimeException()))
     }
 
     // ---------- 作答 ----------
