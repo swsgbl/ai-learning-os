@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from app.domain.mastery import (
@@ -142,3 +144,70 @@ def test_non_independent_correct_does_not_count_toward_provisional() -> None:
     outcome = derive_mastery(evidence)
     assert outcome.independent_correct == 0
     assert outcome.state == "emerging"
+
+
+# ------------------------------------------------ 独立复核 2026-12：变异存活者反推的边界
+# 以下用例由 services/api/scripts/mutation_probe.py 的存活变异体反推：阈值边界（上下文数 2、
+# 独立正确 3、正确率 50%）、值对象不变量、at_risk 的独立性条件、缺省字段与空结果统计
+# 字段此前均未被断言。
+
+
+def test_exactly_two_contexts_reaches_provisional_and_two_correct_do_not() -> None:
+    """上下文数阈值恰为 2、独立正确条数阈值恰为 3（闭区间下界）。"""
+    two_correct = [_e("a1", context="mcq:practice"), _e("a2", context="essay:practice")]
+    assert derive_mastery(two_correct).state == "practicing"
+    three_correct = two_correct + [_e("a3", context="mcq:practice")]
+    outcome = derive_mastery(three_correct)
+    assert outcome.state == "provisional"
+    assert outcome.distinct_contexts == 2
+
+
+def test_practicing_rate_threshold_is_exactly_half() -> None:
+    """practicing 的正确率门槛恰为 50%（含）：1 对 1 错 → practicing；1 对 2 错 → emerging。"""
+    assert derive_mastery([_e("a1"), _e("a2", correct=False)]).state == "practicing"
+    assert derive_mastery([_e("a1"), _e("a2", correct=False), _e("a3", correct=False)]).state == "emerging"
+
+
+def test_single_independent_correct_attempt_is_practicing() -> None:
+    """单条独立正确作答即 practicing（门槛下界 max(1, …)）。"""
+    assert derive_mastery([_e("a1")]).state == "practicing"
+
+
+def test_hinted_delayed_failure_does_not_trigger_at_risk() -> None:
+    """延迟复测失败必须是独立作答的失败才降级——提示下答错不算。"""
+    built_up = [
+        _e("a1", context="mcq:baseline"),
+        _e("a2", context="essay:practice"),
+        _e("a3", context="apply:posttest"),
+        _e("a4", delayed=True, context="mcq:delayed"),
+    ]
+    hinted_failure = built_up + [_e("a5", correct=False, delayed=True, independent=False, hints_used=2)]
+    assert derive_mastery(hinted_failure).state == "mastered"
+
+
+def test_evidence_value_objects_are_frozen_and_slotted() -> None:
+    """值对象不可变且带 __slots__：掌握度证据与结论不能被静默改写。"""
+    evidence = _e("a1")
+    outcome = derive_mastery([evidence])
+    for value, field_name, new_value in ((evidence, "correct", False), (outcome, "state", "mastered")):
+        assert not hasattr(value, "__dict__")
+        with pytest.raises(FrozenInstanceError):
+            setattr(value, field_name, new_value)
+
+
+def test_confidence_scale_lower_bound_is_one() -> None:
+    """信心标度是闭区间 [1, 5]：下界 1 合法，0 非法。"""
+    assert _e("a1", confidence=1).confidence == 1
+    with pytest.raises(MasteryRuleError):
+        _e("a1", confidence=0)
+
+
+def test_attempt_defaults_and_empty_outcome_stats_are_explicit() -> None:
+    """缺省字段（提示数 0 / 独立 / 非延迟 / 非迁移）与无证据结果的各统计字段均为显式零值。"""
+    evidence = _e("a1")
+    assert (evidence.hints_used, evidence.independent, evidence.delayed, evidence.transfer) == (
+        0, True, False, False,
+    )
+    empty = derive_mastery([])
+    assert (empty.state, empty.evidence_count, empty.independent_correct, empty.distinct_contexts,
+            empty.delayed_or_transfer_correct, empty.high_confidence_errors) == ("unknown", 0, 0, 0, 0, 0)
