@@ -5,6 +5,9 @@
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from app.domain.sprint_state import (
@@ -102,3 +105,64 @@ def test_sprint_window_expiry() -> None:
     window = SprintWindow(started_at=1000.0, budget_hours=48.0)
     assert not window.is_expired(1000.0 + 47 * 3600)
     assert window.is_expired(1000.0 + 48 * 3600 + 1)
+
+
+# ------------------------------------------------ 独立复核 2026-12：变异存活者反推的边界
+# 以下用例由 services/api/scripts/mutation_probe.py 的存活变异体反推。既有用例只在
+# 「变异前后结果相同」的区域断言（未知目标阶段与非法转换抛同一个异常类、窗口判定只
+# 探测接近到期的时间点），因此删掉防御分支或把 `now - started_at` 改成 `+` 仍能通过。
+
+
+@pytest.mark.parametrize(
+    ("current", "target"),
+    [("learning", "mastered"), ("mastered", "learning"), ("", "")],
+)
+def test_can_advance_rejects_unknown_phase_without_raising(current: str, target: str) -> None:
+    """can_advance 是查询函数：未知阶段名一律返回 False（不抛 KeyError、不返回 None）。"""
+    assert can_advance(current, target) is False
+
+
+def test_advance_distinguishes_unknown_target_from_illegal_transition() -> None:
+    """目标阶段未知是独立的拒绝理由（错误信息可区分），不能与「非法转换」混为一谈。"""
+    from app.domain.sprint_state import IllegalSprintTransition
+
+    with pytest.raises(IllegalSprintTransition, match="未知目标阶段"):
+        advance("learning", "mastered")
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        lambda phase: check_pausable(phase, paused=False),
+        lambda phase: check_resumable(phase, paused=True),
+        check_replannable,
+    ],
+    ids=["pausable", "resumable", "replannable"],
+)
+def test_precondition_checks_reject_unknown_phase(check: Callable[[str], None]) -> None:
+    """三个前置校验对未知阶段都先报「未知阶段」——不落到阶段集合判定。"""
+    from app.domain.sprint_state import IllegalSprintTransition
+
+    with pytest.raises(IllegalSprintTransition, match="未知阶段"):
+        check("mastered")
+
+
+def test_check_pausable_is_idempotent_while_paused_for_unpausable_phase() -> None:
+    """已暂停状态下重复 pause 幂等——即使该阶段本身不可暂停（created/follow_up）。"""
+    check_pausable("created", paused=True)
+    check_pausable("follow_up", paused=True)
+
+
+def test_sprint_window_not_expired_at_start_and_exactly_at_budget() -> None:
+    """窗口判定是「严格超过预算才算到期」：起始时刻与恰好 48h 都未到期。"""
+    window = SprintWindow(started_at=1000.0, budget_hours=48.0)
+    assert window.is_expired(1000.0) is False
+    assert window.is_expired(1000.0 + 48 * 3600) is False
+
+
+def test_sprint_window_is_frozen_and_slotted() -> None:
+    """窗口是值对象：不可变、无 __dict__（预算不能被静默改写）。"""
+    window = SprintWindow(started_at=0.0, budget_hours=48.0)
+    assert not hasattr(window, "__dict__")
+    with pytest.raises(FrozenInstanceError):
+        window.budget_hours = 999.0

@@ -28,7 +28,12 @@ def test_mastery_rule_chain_auc_passes_gate() -> None:
 
 
 def test_mastery_false_positive_low_by_design() -> None:
-    """mastered 判定假阳性 ≤ 5%（保守设计意图的客观验证）。"""
+    """mastered 判定假阳性 ≤ 5%（保守设计意图的客观验证）。
+
+    注意（独立复核 2026-12）：本模拟设计下非掌握者永远拿不到延迟/迁移证据，
+    假阳性按构造恒为 0——本断言是空过的。公平设计下的真实假阳性与已知缺口见
+    test_learning_effect_robustness.py。
+    """
     result = mod.simulate_learners()
     assert result["false_positive_mastered"] <= 0.05
 

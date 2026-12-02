@@ -71,6 +71,27 @@ jobs:
           alembic downgrade base
           alembic upgrade head
 
+  mutation-ratchet:
+    # 独立复核 2026-12（轨道 C）：学习引擎核心域模块的变异分数棘轮——只许升不许降。
+    # 独立 job 并行跑（约 3–6 分钟），不拖慢 API job；API job 里 test_mutation_ratchet.py
+    # 以 AIOS_MUTATION_RATCHET 未设为由显式跳过。未列入必过检查——是否设为必过由维护者决定。
+    name: Mutation ratchet (learning-engine domain core)
+    runs-on: ubuntu-24.04
+    env:
+      AIOS_MUTATION_RATCHET: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: services/api/requirements*.txt
+      - name: Install API dependencies
+        run: pip install -r services/api/requirements.txt -r services/api/requirements-dev.txt
+      - name: Mutation ratchet (pytest drives the probe)
+        run: python -m pytest services/api/tests/test_mutation_ratchet.py -q -rs
+        timeout-minutes: 20
+
   docker:
     name: Docker (compose build + healthy + smoke)
     runs-on: ubuntu-24.04
