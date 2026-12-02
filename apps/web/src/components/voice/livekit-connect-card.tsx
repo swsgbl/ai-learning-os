@@ -55,7 +55,7 @@ const STATUS_LABELS: Record<StepStatus, string> = {
 
 const STATUS_CLASSES: Record<StepStatus, string> = {
   pending: "text-muted",
-  running: "animate-pulse text-muted",
+  running: "animate-pulse text-muted motion-reduce:animate-none",
   passed: "text-ink",
   skipped: "text-muted",
   failed: "text-bad",

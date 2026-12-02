@@ -263,7 +263,7 @@ function WrongCard({ submission, questionId }: { submission: Submission; questio
           </p>
         </div>
         <ChevronDown
-          className={cn("mt-1 size-4 shrink-0 text-muted transition-transform duration-200 ease-[var(--ease-out)]", open && "rotate-180")}
+          className={cn("mt-1 size-4 shrink-0 text-muted transition-transform duration-200 ease-[var(--ease-out)] motion-reduce:transition-none", open && "rotate-180")}
           aria-hidden="true"
         />
       </button>

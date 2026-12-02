@@ -3,12 +3,13 @@
 // M11-01 全局等待 / 空 / 错误态：图标 + 文案双通道（不只靠颜色），
 // 入场只有一次克制的 fade+rise；reduced-motion 下完全静态。
 import { useRef } from "react";
-import { AlertCircle, Inbox, LoaderCircle } from "lucide-react";
+import { AlertCircle, Inbox } from "lucide-react";
 import { gsap, useMotion } from "@/lib/gsap";
 import { MOTION } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
+import { Spinner } from "./ui/spinner";
 
 function StateCard({
   icon,
@@ -75,7 +76,7 @@ export function LoadingState({ title = "正在读取", detail }: { title?: strin
   return (
     <StateCard
       tone="loading"
-      icon={<LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
+      icon={<Spinner />}
       title={title}
       detail={detail}
     />

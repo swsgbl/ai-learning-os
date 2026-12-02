@@ -93,16 +93,13 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
+/*
+ * 减少动效（prefers-reduced-motion）：不在这里一刀切。`* { animation-duration: 0.01ms !important }`
+ * 会把加载转圈冻成「卡死的图标」，也会把按钮/链接的颜色过渡一并掐掉。策略逐处落地：
+ * 空间位移/缩放/旋转的过渡用 motion-reduce: 变体关掉；颜色、透明度、阴影的过渡保留；
+ * 加载转圈放慢而不是停住（components/ui/spinner.tsx）；骨架屏保持静止；
+ * JS 驱动的动效由 lib/gsap.ts 的 useMotion 按媒体条件分支。
+ */
 
 /* 强制颜色（高对比）模式下系统会抹掉 box-shadow 与自定义属性颜色：focus-visible:ring-2
    + focus-visible:outline-none 的环式焦点指示消失，上面的 var(--color-ring) 描边也失去

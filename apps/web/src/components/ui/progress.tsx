@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
 // M11-01 进度条：scaleX 揭示替代 width 动画（合成器友好，无布局重排）；
-// 通过 style 变量 + CSS transition 实现，reduced-motion 全局规则会归零时长。
+// 通过 style 变量 + CSS transition 实现；减少动效下不做缩放过渡（motion-reduce: 变体写在这里）。
 export function Progress({ value, className, ...props }: React.ComponentProps<"div"> & { value: number }) {
   const clamped = Math.max(0, Math.min(100, value));
   return (
@@ -14,7 +14,7 @@ export function Progress({ value, className, ...props }: React.ComponentProps<"d
       {...props}
     >
       <div
-        className="h-full origin-left rounded-full bg-accent transition-transform duration-500 ease-[var(--ease-out)]"
+        className="h-full origin-left rounded-full bg-accent transition-transform duration-500 ease-[var(--ease-out)] motion-reduce:transition-none"
         style={{ transform: `scaleX(${clamped / 100})` }}
       />
     </div>

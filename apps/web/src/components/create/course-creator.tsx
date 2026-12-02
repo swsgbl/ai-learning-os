@@ -6,11 +6,12 @@
 // 本组件只做用户面入口，不新增服务端能力。
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { BookOpen, Loader2, Sparkles, Wand2 } from "lucide-react";
+import { BookOpen, Sparkles, Wand2 } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import type { GenerationDraft } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Spinner } from "@/components/ui/spinner";
 
 const EXAMPLE_GOALS = [
   "Python 基础入门",
@@ -148,7 +149,7 @@ export function CourseCreator() {
         </div>
         <Button onClick={() => void generate()} disabled={busy || !goal.trim()} className="w-full sm:w-auto">
           {phase.kind === "generating" ? (
-            <Loader2 className="size-4 animate-spin" aria-hidden />
+            <Spinner />
           ) : (
             <Wand2 className="size-4" aria-hidden />
           )}
@@ -306,7 +307,7 @@ function DraftReview({
       <div className="flex flex-col gap-2 sm:flex-row">
         {onMaterialize && (
           <Button onClick={onMaterialize} data-testid="materialize-course" className="w-full sm:w-auto">
-            {materializing ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <BookOpen className="size-4" aria-hidden />}
+            {materializing ? <Spinner /> : <BookOpen className="size-4" aria-hidden />}
             {materializing ? "正在生成练习卷…" : "生成我的练习卷（立即开练）"}
           </Button>
         )}
@@ -317,7 +318,7 @@ function DraftReview({
             variant="outline"
             className="w-full sm:w-auto"
           >
-            {approving ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+            {approving ? <Spinner /> : null}
             {approving ? "正在提交…" : "提交课程库审核（治理）"}
           </Button>
         )}

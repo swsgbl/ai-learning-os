@@ -59,7 +59,7 @@ function StatCard({
   return (
     <Link
       href={href}
-      className="block rounded-xl outline-offset-4 transition-transform duration-150 ease-[var(--ease-out)] hover:-translate-y-0.5 focus-visible:-translate-y-0.5"
+      className="block rounded-xl outline-offset-4 transition-transform duration-150 ease-[var(--ease-out)] hover:-translate-y-0.5 focus-visible:-translate-y-0.5 motion-reduce:hover:translate-y-0 motion-reduce:focus-visible:translate-y-0"
     >
       <Card className="h-full p-5 transition-shadow duration-150 hover:shadow-border-hover">
         <p className="text-xs text-muted">{label}</p>
@@ -125,7 +125,9 @@ export function HomeDashboard() {
   }, [auth]);
 
   // 编排入场：hero → 统计卡 → 模式卡（timeline + stagger）；
-  // ready 后数字才滚出，避免「先 0 后真值」的双跳
+  // ready 后数字才滚出，避免「先 0 后真值」的双跳。
+  // 三段收尾都清掉内联 transform 系属性：GSAP 留下的 translate:none 会压掉
+  // 卡片自己的 hover 抬升（Tailwind 的 translate-* 用的是独立 translate 属性）。
   useMotion(
     (reduced) => {
       const root = rootRef.current;
@@ -143,13 +145,13 @@ export function HomeDashboard() {
       tl.fromTo(
         hero,
         { autoAlpha: 0, y: MOTION.distance.riseLg },
-        { autoAlpha: 1, y: 0, stagger: staggerFor(hero.length) },
+        { autoAlpha: 1, y: 0, stagger: staggerFor(hero.length), clearProps: "opacity,visibility,transform" },
         0,
       )
         .fromTo(
           stats,
           { autoAlpha: 0, y: MOTION.distance.rise },
-          { autoAlpha: 1, y: 0, stagger: staggerFor(stats.length) },
+          { autoAlpha: 1, y: 0, stagger: staggerFor(stats.length), clearProps: "opacity,visibility,transform" },
           "-=0.15",
         )
         .fromTo(
@@ -243,7 +245,7 @@ export function HomeDashboard() {
         <Link
           data-hero
           href="/create"
-          className="block rounded-xl outline-offset-4 transition-transform duration-150 ease-[var(--ease-out)] hover:-translate-y-0.5 focus-visible:-translate-y-0.5"
+          className="block rounded-xl outline-offset-4 transition-transform duration-150 ease-[var(--ease-out)] hover:-translate-y-0.5 focus-visible:-translate-y-0.5 motion-reduce:hover:translate-y-0 motion-reduce:focus-visible:translate-y-0"
         >
           <Card className="flex items-center gap-4 border-accent/40 p-5 transition-shadow duration-150 hover:shadow-border-hover">
             <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent/15">
@@ -362,7 +364,7 @@ export function HomeDashboard() {
             key={mode.href}
             data-mode
             href={mode.href}
-            className="block rounded-xl outline-offset-4 transition-transform duration-150 ease-[var(--ease-out)] hover:-translate-y-0.5 focus-visible:-translate-y-0.5"
+            className="block rounded-xl outline-offset-4 transition-transform duration-150 ease-[var(--ease-out)] hover:-translate-y-0.5 focus-visible:-translate-y-0.5 motion-reduce:hover:translate-y-0 motion-reduce:focus-visible:translate-y-0"
           >
             <Card className="h-full p-5 transition-shadow duration-150 hover:shadow-border-hover">
               <mode.icon className="size-5 text-accent" aria-hidden="true" />

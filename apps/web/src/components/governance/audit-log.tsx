@@ -72,7 +72,7 @@ function AuditRow({ entry }: { entry: AuditEntry }) {
           <p className="mt-1 text-xs text-subtle tabular-nums">{formatTime(entry.created_at)}</p>
         </div>
         <ChevronDown
-          className={cn("mt-1 size-4 shrink-0 text-muted transition-transform", open && "rotate-180")}
+          className={cn("mt-1 size-4 shrink-0 text-muted transition-transform motion-reduce:transition-none", open && "rotate-180")}
           aria-hidden="true"
         />
       </button>

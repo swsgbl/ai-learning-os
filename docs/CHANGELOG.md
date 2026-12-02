@@ -1,3 +1,20 @@
+## Web —— 减少动效不再全局一刀切（逐处落地）
+
+- **问题**：`globals.css` 的 `@media (prefers-reduced-motion: reduce) { * { animation-duration:
+  0.01ms !important; transition-duration: 0.01ms !important } }` 把加载转圈冻成「卡死的图标」，
+  又把按钮/链接的颜色过渡一并掐掉——两处都与减少动效的本意相反。
+- **改法**：删掉全局规则，策略逐处落地。转圈集中到共享 `Spinner`，减少动效下放慢到 6 s/圈
+  （放慢而不是停住）；骨架屏 / 状态点保持静止；悬停抬升、导航下划线、折叠箭头、进度条这类
+  空间过渡关掉；颜色、透明度、阴影的过渡保留。试卷卡的 `transition-[transform,…]` 改为
+  `transition-[translate,…]`（Tailwind 4 的 `translate-*` 是独立属性，原写法过渡不到抬升）。
+- **顺带修复**：首页主入口卡片的悬停抬升一直没生效——GSAP 入场留下的内联 `translate: none`
+  压过了 Tailwind 的 hover 抬升（全仓库其余 9 处入场都有 `clearProps`，只有 hero / 统计卡漏了）。
+- **测试**：`motion-policy.test.ts` 7 条源码契约（全局规则不回来、转圈只经由 Spinner、脉动与
+  空间过渡带 motion-reduce 分支、入场收尾清内联 transform）；把全局规则或漏掉的 `clearProps`
+  放回去，对应断言立刻失败。
+- **真实浏览器验收**：Chrome 158 两种媒体条件共 22 项检查全部通过，含同页 A/B——见
+  `docs/evidence/web-reduced-motion-2026-12/README.md`。
+
 ## v0.5.4 —— 修复：流式朗读中「打断 / 暂停 / 重听 / 离开页面」闪退
 
 - **修复闪退**（真机 MGA-AL00 / Android 10 实测发现）：v0.5.3 的流式朗读在播放中点

@@ -3,11 +3,12 @@
 // M19-004 我的教材工作台（审计 02 §7）：导入列表 + 教材→学习链操作。
 // 目录模式（M18-002）搜到的书可导入；导入后 解析 → 概念 → 一键冲刺。
 import { useCallback, useEffect, useState } from "react";
-import { BookOpen, ChevronRight, Loader2 } from "lucide-react";
+import { BookOpen, ChevronRight } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Spinner } from "@/components/ui/spinner";
 
 interface ImportJob {
   id: string;
@@ -150,7 +151,7 @@ export function Bookshelf({ onChanged }: { onChanged?: () => void }) {
                         一键开冲刺
                       </Button>
                     )}
-                    {busyJob === job.id && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+                    {busyJob === job.id && <Spinner />}
                   </div>
                 </div>
                 {job.status !== "ready" && job.error && (

@@ -11,7 +11,7 @@ const DIFFICULTY = { intro: "入门", core: "核心", advanced: "进阶" } as co
 // 双入口（语音/考场）保持 ≥44px 触控目标。
 export function PaperCard({ paper, compact = false }: { paper: PaperSummary; compact?: boolean }) {
   return (
-    <Card className="flex h-full flex-col gap-4 p-5 transition-[transform,box-shadow] duration-150 ease-[var(--ease-out)] hover:-translate-y-0.5 hover:shadow-border-hover">
+    <Card className="flex h-full flex-col gap-4 p-5 transition-[translate,box-shadow] duration-150 ease-[var(--ease-out)] hover:-translate-y-0.5 hover:shadow-border-hover motion-reduce:hover:translate-y-0">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs text-muted">
