@@ -14,6 +14,15 @@
   逐字节不变）；/health/live 为轻量 liveness（恒 200、不取推理锁、不碰模型，
   readiness 仅信息透出）——进程活/模型忙两态不再混同。合成路径样本转换按
   SAMPLE_CHUNK_SIZE 分块并在块间 yield，避免长 tolist 单次非抢占独占 GIL。
+- 流式合成（独立复核 2026-12 升级）：`POST /v1/audio/speech/stream` 走上游
+  token 级流式（stream=True）——LLM 每攒够一个 hop 的语音 token 即经 flow/HiFT
+  产出一段音频（首块 25 token = 1 s @24kHz，之后逐块加倍），逐块返回 PCM16/
+  mono 字节（格式/采样率/声道数在响应头给出）。原 `/v1/audio/speech`（整段
+  WAV）契约不变。实测整段路径延迟随音频时长线性增长（RTF≈0.5：一句 30 字
+  题干 3.4 s、三句 9.3 s），流式把「开始播放」的等待收到首块。
+- 加载后预热（COSYVOICE_BRIDGE_WARMUP=1 缺省开启）：首次推理要编译内核/建
+  缓存（生产实录首轮 27 s），在加载线程里先跑一遍流式合成，ready 之后第一个
+  用户请求不再承担冷启动；预热失败不改变 phase（fail-soft，只打印）。
 
 零 SDK 依赖可测性：本模块顶层只依赖 fastapi（服务端）与标准库；CosyVoice/
 torch 全部惰性导入（加载线程内），`_samples_to_wav_bytes` 为纯标准库实现，
@@ -35,15 +44,20 @@ import threading
 import time
 import traceback
 import wave
+from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 DEFAULT_MODEL_NAME = "Fun-CosyVoice3-0.5B-2512"
+#: 流式端点的音频线格式（响应体 = 裸 PCM 块序列；参数在响应头）
+STREAM_MEDIA_TYPE = "application/octet-stream"
+#: 加载后预热开关（缺省开；置 0 关闭——例如显存紧张或测试环境无模型）
+WARMUP_ENABLED = os.environ.get("COSYVOICE_BRIDGE_WARMUP", "1") != "0"
 
 # ---- wetext 离线缓存与零网络复用（M14-03 Round 2）----
 # CosyVoice 固定 commit 的 frontend 以 wetext.Normalizer()（无路径参数）构造
@@ -215,6 +229,19 @@ def _samples_to_wav_bytes(samples: list[float], sample_rate: int) -> bytes:
     return buffer.getvalue()
 
 
+def _samples_to_pcm16_bytes(samples: list[float]) -> bytes:
+    """float 样本（[-1,1] 名义域）→ PCM16 little-endian 裸字节（纯标准库，可单测）。
+
+    与 `_samples_to_wav_bytes` 同一套钳制（越界钳到 [-1,1]，避免 int16 回绕爆音）；
+    样本数恒与字节数成 2 倍关系——流式端点的每个块都是「完整样本」的整数倍。
+    """
+    frames = bytearray()
+    for value in samples:
+        clipped = -1.0 if value < -1.0 else (min(value, 1.0))
+        frames += int(clipped * 32767.0).to_bytes(2, "little", signed=True)
+    return bytes(frames)
+
+
 class _Engine:
     """CosyVoice 引擎句柄：后台线程加载，phase 三态（loading/ready/failed）。"""
 
@@ -224,9 +251,39 @@ class _Engine:
         self.phase = "loading"
         self.model: Any = None
         self.lock = threading.Lock()  # 单模型串行推理（GPU 显存与 kv cache 不并发）
+        self._warmup_args: tuple[str, str] | None = None
+        self.warmup: dict[str, Any] | None = None
+        # 流式优化状态（独立复核 2026-12）：提示音特征缓存 + 上游块长设计值
+        self._prompt_inputs: dict[str, Any] | None = None
+        self._prompt_prompt_text = ""
+        self._prompt_cache_key: tuple[str, str] | None = None
+        self._token_hop_len_design: int | None = None
+
+    def configure_warmup(self, prompt_text: str, prompt_wav: str) -> None:
+        """登记预热参数（create_app 在 start_loading 之前调用；与合成共用同一提示音）。"""
+        self._warmup_args = (prompt_text, prompt_wav)
 
     def start_loading(self) -> None:
         threading.Thread(target=self._load, name="cosyvoice-load", daemon=True).start()
+
+    def _warm_up(self) -> None:
+        """ready 前跑一遍流式合成：首轮内核编译/缓存建立不落在第一个用户请求上。
+
+        fail-soft：任何异常只记录到 self.warmup 并打印，绝不翻转 phase——预热是
+        性能优化，不是可用性条件。
+        """
+        started = time.perf_counter()
+        try:
+            chunks = list(self.synthesize_stream("预热。", *self._warmup_args))  # type: ignore[misc]
+            self.warmup = {
+                "ok": True, "chunks": len(chunks), "bytes": sum(len(c) for c in chunks),
+                "ms": round((time.perf_counter() - started) * 1000),
+            }
+            print(f"[cosyvoice-bridge] warmup done: {self.warmup}", flush=True)
+        except Exception:  # noqa: BLE001 —— 预热失败不影响可用性
+            self.warmup = {"ok": False, "ms": round((time.perf_counter() - started) * 1000)}
+            print("[cosyvoice-bridge] WARN: warmup FAILED (ignored; first request pays cold start)",
+                  file=sys.stderr, flush=True)
 
     def _load(self) -> None:
         try:
@@ -238,6 +295,10 @@ class _Engine:
             )
 
             self.model = AutoModel(model_dir=str(self._model_dir))
+            # 流式块长设计值：此刻引擎尚未推理，token_hop_len 仍是构造时的 25（见 _reset_stream_hop）
+            self._token_hop_len_design = getattr(
+                getattr(self.model, "model", None), "token_hop_len", None,
+            )
             self.phase = "ready"
             print("[cosyvoice-bridge] model ready", flush=True)
             # M14-03：文本正则化前端状态内省（fail-soft 只为可观测）——上游
@@ -258,6 +319,8 @@ class _Engine:
             except Exception:  # noqa: BLE001 —— 内省失败不影响服务
                 print("[cosyvoice-bridge] text frontend status: unknown (introspection failed)",
                       flush=True)
+            if WARMUP_ENABLED and self._warmup_args:
+                self._warm_up()
         except Exception:  # noqa: BLE001 —— phase 即结论；完整栈只进本进程日志
             self.phase = "failed"
             print("[cosyvoice-bridge] model load FAILED（依赖缺失或模型不完整；完整栈如下）",
@@ -283,6 +346,75 @@ class _Engine:
         samples = _tensor_to_samples(flat, chunk_samples=SAMPLE_CHUNK_SIZE)
         return _samples_to_wav_bytes(samples, self.model.sample_rate)
 
+    def _reset_stream_hop(self) -> None:
+        """复位上游流式块长（独立复核 2026-12 实测定位）。
+
+        所钉 commit 的 CosyVoice2Model.tts() 把 token_hop_len 存成实例属性、每产出
+        一块翻倍（25→50→100），却不在新请求开头复位——预热之后的每个请求首块都要
+        攒 ~116 token（≈4.6 s 音频）才产出，token 级流式名存实亡（实测首块 3.4 s）。
+        这里只复位本进程引擎句柄上的属性（设计值在加载后、首次推理前采集），不改任何
+        第三方文件；上游属性不存在时静默跳过。实测首块 3.37 s → 1.88 s。
+        """
+        tts_model = getattr(self.model, "model", None)
+        design = self._token_hop_len_design
+        if design is not None and getattr(tts_model, "token_hop_len", None) is not None:
+            tts_model.token_hop_len = design  # type: ignore[union-attr]
+
+    def _tts_model_inputs(self, text: str, prompt_text: str, prompt_wav: str) -> Iterator[dict[str, Any]]:
+        """按文本段产出 model.tts() 入参；提示音特征只提取一次。
+
+        提示音（prompt）特征提取每个请求约 0.4–0.6 s 且与文本无关——同一组
+        (prompt_text, prompt_wav) 只提取一次并缓存：走上游公开路径
+        frontend_zero_shot('', …) 取全部提示音侧入参，再只编码本段文本 token 合并
+        （实测在复位块长的基础上首块 1.88 s → 1.45 s）。上游若没有
+        _extract_text_token（私有方法），逐段退回全量提取（等价于 inference_zero_shot）。
+        """
+        model = self.model
+        key = (prompt_text, prompt_wav)
+        if self._prompt_cache_key != key:
+            prompt_norm = model.frontend.text_normalize(prompt_text, split=False)
+            self._prompt_inputs = model.frontend.frontend_zero_shot(
+                "", prompt_norm, prompt_wav, model.sample_rate, "",
+            )
+            self._prompt_prompt_text = prompt_norm
+            self._prompt_cache_key = key
+        extract = getattr(model.frontend, "_extract_text_token", None)
+        for segment in model.frontend.text_normalize(text, split=True):
+            if extract is None:
+                yield model.frontend.frontend_zero_shot(
+                    segment, self._prompt_prompt_text, prompt_wav, model.sample_rate, "",
+                )
+                continue
+            text_token, text_token_len = extract(segment)
+            yield {**self._prompt_inputs, "text": text_token, "text_len": text_token_len}
+
+    def synthesize_stream(self, text: str, prompt_text: str, prompt_wav: str) -> Iterator[bytes]:
+        """zero-shot 流式合成 → 逐块产出 PCM16/mono 字节（采样率同 model.sample_rate）。
+
+        上游 token 级流式（stream=True）：LLM 每攒够一个 hop 的语音 token 即经
+        flow/HiFT 产出一段音频（首块 ≈ 1.4 s，之后逐块加倍至上限 4 s）。调用方须
+        保证 phase == ready。整段 `synthesize` 路径不受影响（stream=False 不用块长）。
+
+        锁语义与 `synthesize` 一致：推理锁覆盖整个流式迭代（单模型串行推理）；
+        本生成器由 StreamingResponse 在线程池里拉取，不占事件循环；每块按
+        SAMPLE_CHUNK_SIZE 分块转换并在块间 yield（/health、/health/live 不被饿死）。
+        空块（上游偶发零长张量）跳过，保证每个产出块都是完整样本的整数倍。
+        张量链只用方法（detach/float/cpu/reshape）——不导入 torch，零 SDK 可测。
+        """
+        with self.lock:
+            for model_input in self._tts_model_inputs(text, prompt_text, prompt_wav):
+                self._reset_stream_hop()
+                for output in self.model.model.tts(**model_input, stream=True, speed=1.0):
+                    flat = output["tts_speech"].detach().float().cpu().reshape(-1)
+                    if int(flat.shape[0]) == 0:
+                        continue
+                    samples = _tensor_to_samples(flat, chunk_samples=SAMPLE_CHUNK_SIZE)
+                    yield _samples_to_pcm16_bytes(samples)
+
+    @property
+    def sample_rate(self) -> int:
+        return int(self.model.sample_rate)
+
 
 def create_app(repo_dir: Path, model_dir: Path, *, model_name: str, prompt_text: str,
                prompt_wav: Path, api_key: str | None = None) -> FastAPI:
@@ -290,6 +422,7 @@ def create_app(repo_dir: Path, model_dir: Path, *, model_name: str, prompt_text:
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI):
+        engine.configure_warmup(prompt_text, str(prompt_wav))
         engine.start_loading()
         yield
 
@@ -340,6 +473,48 @@ def create_app(repo_dir: Path, model_dir: Path, *, model_name: str, prompt_text:
             # 防御：引擎输出不构成有效 WAV 时 fail-closed（不冒充 WAV）
             raise HTTPException(status_code=500, detail="tts synthesis failed")
         return Response(content=audio, media_type="audio/wav")
+
+    @app.post("/v1/audio/speech/stream")
+    def speech_stream(payload: SpeechRequest, request: Request) -> StreamingResponse:
+        """流式合成：逐块返回 PCM16/mono 裸字节（线格式见响应头 X-Audio-*）。
+
+        - 鉴权 / 模型名 / 就绪态校验与整段端点逐条一致（503/404/401 语义不变）；
+        - response_format 不参与（流式恒 PCM；传 "wav" 不报错，文档说明即可）；
+        - 首块在端点内同步取到：首块之前的失败还能以 500 + 固定脱敏 JSON 返回
+          （流一旦开始，响应头已发出，后续失败只能表现为流提前结束——客户端
+          以「收到的字节数」为准，不把截断当成完整音频）。
+        """
+        _require_auth(request)
+        if payload.model != model_name:
+            raise HTTPException(status_code=404, detail="unknown model")
+        if engine.phase != "ready":
+            detail = "cosyvoice model is loading" if engine.phase == "loading" else "cosyvoice model unavailable"
+            raise HTTPException(status_code=503, detail=detail)
+        chunks = engine.synthesize_stream(payload.input, prompt_text, str(prompt_wav))
+        try:
+            first = next(chunks, b"")
+        except Exception:  # noqa: BLE001 —— 固定脱敏文案，不透出内部异常/路径
+            raise HTTPException(status_code=500, detail="tts synthesis failed") from None
+        if not first or len(first) % 2:
+            # 防御：首块为空或不是完整样本（奇数字节）→ fail-closed，不冒充音频
+            raise HTTPException(status_code=500, detail="tts synthesis failed")
+        headers = {
+            "X-Audio-Format": "pcm_s16le",
+            "X-Sample-Rate": str(engine.sample_rate),
+            "X-Channels": "1",
+            "Cache-Control": "no-store",
+        }
+
+        def body() -> Iterator[bytes]:
+            yield first
+            try:
+                for chunk in chunks:
+                    if chunk and len(chunk) % 2 == 0:
+                        yield chunk
+            except Exception:  # noqa: BLE001 —— 头已发出：只能结束流（见 docstring）
+                return
+
+        return StreamingResponse(body(), media_type=STREAM_MEDIA_TYPE, headers=headers)
 
     return app
 

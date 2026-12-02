@@ -17,6 +17,7 @@ import re
 import time
 
 from fastapi import APIRouter, HTTPException, Request, Response, UploadFile
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.api.routes.ai_providers import resolve_provider_key
@@ -44,6 +45,7 @@ from app.voice.providers import (
     LOCAL_ASR,
     LOCAL_TTS,
     TTS_LOCAL_COSYVOICE,
+    TTS_STREAM_FORMAT,
     CloudOpenAiAsrProvider,
     CloudOpenAiTtsProvider,
     FakeAsrProvider,
@@ -345,6 +347,66 @@ async def synthesize(payload: SynthesizeRequest, request: Request) -> Response:
             "X-Voice-Fallback": "1" if choice.fallback else "0",
         },
     )
+
+
+@router.post("/synthesize/stream")
+async def synthesize_stream(payload: SynthesizeRequest, request: Request) -> Response:
+    """文本→流式 PCM（独立复核 2026-12 升级）：逐块返回，首块到达即可开始播放。
+
+    - 仅流式能力的 provider 可用（当前 local-cosyvoice：bridge 的 token 级流式，
+      实测首块 ≈1.5 s，整段 WAV 为 3.4–9.7 s）；不支持 → 404，客户端回落整段
+      /synthesize（WAV）；
+    - 线格式经响应头透出：X-Audio-Format / X-Audio-Sample-Rate / X-Audio-Channels；
+      X-First-Audio-Ms = 请求到首块的服务端观测；
+    - 首块之前的失败与整段路径同款（502 + 固定脱敏文案）；流开始后的失败只表现
+      为流提前结束（客户端以收到的字节数为准）；
+    - 埋点：first_audio（到首块）与 tts（到流结束）——此前 first_audio 阶段只有
+      客户端上报、没有服务端观测边界。
+    """
+    settings = get_settings()
+    mode = _voice_mode(settings)
+    tts_cloud_key = await resolve_provider_key(request.app, "tts_cloud", current_owner_id(request))
+    choice = resolve_tts(
+        mode,
+        settings.tts_provider,
+        cloud_ready=bool(settings.tts_cloud_endpoint and tts_cloud_key),
+        local_ready=bool(settings.tts_local_endpoint),
+    )
+    provider = _build_tts(settings, choice.provider, tts_cloud_key)
+    if not hasattr(provider, "synthesize_stream"):
+        raise HTTPException(status_code=404, detail="当前 TTS provider 不支持流式合成")
+    t0 = time.monotonic()
+    stream = provider.synthesize_stream(payload.text)
+    try:
+        first = await stream.__anext__()
+    except StopAsyncIteration:
+        first = b""
+    except ProviderUnavailable as cause:
+        raise HTTPException(status_code=502, detail=str(cause)) from cause
+    if not first:
+        raise HTTPException(status_code=502, detail="本地 TTS 响应音频为空")
+    first_audio_ms = int((time.monotonic() - t0) * 1000)
+    await _record_trace(request, stage="first_audio", duration_ms=first_audio_ms)
+    headers = {
+        "X-Audio-Format": TTS_STREAM_FORMAT,
+        "X-Audio-Sample-Rate": str(provider.stream_sample_rate),
+        "X-Audio-Channels": "1",
+        "X-First-Audio-Ms": str(first_audio_ms),
+        "X-Voice-Provider": provider.name,
+        "X-Voice-Fallback": "1" if choice.fallback else "0",
+        "Cache-Control": "no-store",
+    }
+
+    async def body():
+        yield first
+        try:
+            async for chunk in stream:
+                yield chunk
+        except ProviderUnavailable:
+            return  # 头已发出：只能结束流（见 docstring），不让异常穿过已开始的响应
+        await _record_trace(request, stage="tts", duration_ms=int((time.monotonic() - t0) * 1000))
+
+    return StreamingResponse(body(), media_type="application/octet-stream", headers=headers)
 
 
 # ---------- M4-03 VoiceSession FSM ----------

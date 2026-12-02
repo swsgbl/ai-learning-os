@@ -18,6 +18,26 @@
 
 versionCode 17 → 18 · versionName 0.5.1 → 0.5.2
 
+## 语音升级 2026-12 —— 流式 TTS、加载预热、WSL 实例保活（在原架构上升级）
+
+- **决策**（`docs/ADR-002-voice-stack-upgrade.md`）：在现有 provider 适配器架构上升级，
+  不以 VoiceStudio 承接全部 TTS/STT——代码 AGPL-3.0、部分引擎权重 CC-BY-NC、无公开
+  延迟基准、0.5.9-beta；瓶颈在本机桥接的整段合成用法，不在模型。
+- **流式 TTS**：CosyVoice 桥接新增 `POST /v1/audio/speech/stream`（token 级流式，
+  逐块 PCM16/mono，格式在响应头）；主 API 新增 `POST /api/v1/voice/synthesize/stream`
+  （不支持的 provider → 404，客户端回落整段 WAV）。实测首字节：短句 3.38→1.65 s、
+  中句 7.48→1.48 s、长句 9.69→1.34 s（`docs/evidence/voice-upgrade-2026-12/`）。
+- **两项流式修正**（只动本进程引擎句柄，不改第三方文件）：所钉 CosyVoice commit 的
+  `tts()` 把块长存成实例属性、每块翻倍却不在新请求开头复位（预热后首块要攒 ≈4.6 s
+  音频）→ 每请求复位；提示音特征每请求重算 0.4–0.6 s → 缓存。合计首块 3.4→1.45 s。
+- **加载后预热**：首轮内核编译/缓存建立（实测 25.6 s）不再落在第一个用户请求上。
+- **WSL 实例保活**（`docs/ADR-003-home-broadband-deployment.md`）：本机语音栈长期
+  离线的根因是 WSL 3.0.5 的实例空闲超时（默认 15 s）把只跑 systemd 服务的 Ubuntu
+  关停；`.wslconfig` 根因配置 + `tools/voice/wsl_keepalive.py` 常驻附着兜底 +
+  计划任务 `AIOS-WSL-KeepAlive`。公网入口保持 VPS + frp（两级 NAT、无 IPv6；本地
+  宽带下公网路径 TTFB 已降到约 80 ms）。
+- Web/App 端渐进播放与 STT 换引擎为后续工作（ADR-002 §后续）。
+
 ## 独立复核审计 2026-12 —— 证据可核门禁、变异棘轮、稳健性重算（#513 + 迭代 2）
 
 - **定时炸弹修复**（#513）：`tls_probe` 测试用真实时钟断言证书剩余天数 `> 300`

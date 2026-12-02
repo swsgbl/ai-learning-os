@@ -32,6 +32,7 @@ import math
 import struct
 import time
 import wave
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -79,6 +80,26 @@ class TtsProvider(Protocol):
     name: str
 
     async def synthesize(self, text: str) -> SynthesisResult: ...
+
+
+#: 流式端点的线格式（裸 PCM 块序列；参数经响应头透出）
+TTS_STREAM_FORMAT = "pcm_s16le"
+
+
+class StreamingTtsProvider(Protocol):
+    """支持流式合成的 TTS provider（增量面：整段 `synthesize` 契约不变）。
+
+    `synthesize_stream` 是异步生成器：逐块产出 PCM16/mono 字节（每块恒为偶数长度），
+    首块到达即可开始播放——整段路径的「等全部合成完」变成「等首块」。采样率由
+    provider 以 `stream_sample_rate` 透出（bridge 响应头为准）。
+    """
+
+    name: str
+
+    def synthesize_stream(self, text: str) -> AsyncIterator[bytes]: ...
+
+    @property
+    def stream_sample_rate(self) -> int: ...
 
 
 class FakeAsrProvider:
@@ -357,6 +378,8 @@ class LocalCosyVoiceTtsProvider:
     """
 
     name = TTS_LOCAL_COSYVOICE
+    #: 流式合成缺省采样率（Fun-CosyVoice3 24kHz）；实际以 bridge 响应头为准
+    DEFAULT_STREAM_SAMPLE_RATE = 24000
 
     def __init__(
         self,
@@ -371,6 +394,11 @@ class LocalCosyVoiceTtsProvider:
         self._model = model
         self._timeout = timeout  # 首次合成含加载后推理，默认放宽
         self._transport = transport  # 测试注入 httpx.MockTransport
+        self._stream_sample_rate = self.DEFAULT_STREAM_SAMPLE_RATE
+
+    @property
+    def stream_sample_rate(self) -> int:
+        return self._stream_sample_rate
 
     async def synthesize(self, text: str) -> SynthesisResult:
         return await _openai_compatible_synthesize(
@@ -384,6 +412,35 @@ class LocalCosyVoiceTtsProvider:
             timeout=self._timeout,
             trust_env=False,  # loopback 直连，绕过系统/环境代理（M14-106）
         )
+
+    async def synthesize_stream(self, text: str) -> AsyncIterator[bytes]:
+        """流式合成（独立复核 2026-12 升级）：逐块产出 PCM16/mono 字节。
+
+        走 bridge 的 `/v1/audio/speech/stream`（上游 token 级流式：首块 ≈ 1 s
+        音频，之后逐块加倍）。请求形状与整段路径同源（model/input）；bridge 的
+        可选 Bearer 鉴权同款（空 key 不发头）；非 200 与网络错误沿用整段路径的
+        固定脱敏文案（不回显 endpoint）。采样率以响应头 X-Sample-Rate 为准。
+        """
+        import httpx
+
+        headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
+        payload = {"model": self._model, "input": text}
+        async with httpx.AsyncClient(
+            timeout=self._timeout, trust_env=False, transport=self._transport,
+        ) as client:
+            try:
+                async with client.stream("POST", f"{self._endpoint}/audio/speech/stream",
+                                         json=payload, headers=headers) as response:
+                    if response.status_code != 200:
+                        raise ProviderUnavailable(f"本地 TTS 端点返回 HTTP {response.status_code}")
+                    self._stream_sample_rate = int(
+                        response.headers.get("X-Sample-Rate", self.DEFAULT_STREAM_SAMPLE_RATE)
+                    )
+                    async for chunk in response.aiter_bytes():
+                        if chunk and len(chunk) % 2 == 0:
+                            yield chunk
+            except httpx.HTTPError as cause:
+                raise ProviderUnavailable("本地 TTS 请求失败（网络错误或超时）") from cause
 
 
 def _sine_wav(seconds: float) -> bytes:
