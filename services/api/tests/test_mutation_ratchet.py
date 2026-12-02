@@ -25,16 +25,17 @@ mod = importlib.util.module_from_spec(_spec)
 sys.modules["mutation_probe"] = mod
 _spec.loader.exec_module(mod)
 
-#: 棘轮下限 = 2026-12-02 独立复核实测分数向下留 0.02 余量（吸收 CI 时序差异）。
-#: mastery / sprint_state / assessment_blueprint 为补边界测试后的分数；
-#: 其余三个模块尚未分诊存活变异体，下限即修复前基线。
+#: 棘轮下限 = 独立复核实测分数向下留约 0.02 余量（吸收 CI 时序差异）。
+#: 2026-12-02 迭代 2：六个模块全部分诊完毕——实测 mastery 0.928 / sprint_state 1.000 /
+#: review_schedule 0.967 / assessment_blueprint 0.913 / practice_loop 0.917 / concept_dag 1.000；
+#: 剩余 20 个存活变异体均为等价变异（死分支、防御性冗余），见审计记录。
 RATCHET_FLOORS: dict[str, float] = {
     "mastery": 0.90,
     "sprint_state": 0.98,
     "assessment_blueprint": 0.89,
-    "review_schedule": 0.74,
-    "practice_loop": 0.65,
-    "concept_dag": 0.68,
+    "review_schedule": 0.94,
+    "practice_loop": 0.89,
+    "concept_dag": 0.98,
 }
 
 SAMPLE = '''\

@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -160,3 +162,73 @@ def test_concept_difficulty_is_ability_requirement_granularity() -> None:
     node = ConceptNode(id="sorting_quicksort", canonical_name="快速排序", difficulty=4)
     validate_dag((node,), ())
     assert node.difficulty == 4
+
+
+# ------------------------------------------------ 独立复核 2026-12（迭代 2）：变异存活者反推的边界
+
+
+def test_validate_dag_rejects_empty_node_set() -> None:
+    """空节点集直接拒绝：至少需要一个概念。"""
+    with pytest.raises(DagValidationError, match="至少需要一个概念"):
+        validate_dag((), ())
+
+
+def test_difficulty_bounds_are_closed_interval_one_to_five() -> None:
+    """difficulty ∈ [1,5] 闭区间：1 和 5 合法，0 和 6 非法（域层校验，错误消息含边界值）。"""
+    for valid in (1, 5):
+        validate_dag((ConceptNode(id="n", canonical_name="N", difficulty=valid),), ())
+    for invalid in (0, 6):
+        with pytest.raises(DagValidationError, match="difficulty 必须在 1-5 之间"):
+            validate_dag((ConceptNode(id="n", canonical_name="N", difficulty=invalid),), ())
+
+
+def test_concept_node_default_difficulty_is_three() -> None:
+    """未显式给 difficulty 时默认 3（中间粒度）。"""
+    assert ConceptNode(id="n", canonical_name="N").difficulty == 3
+
+
+def test_dangling_parent_rejected_with_exact_message() -> None:
+    """悬空 parent 抛 DagValidationError（消息面向 422），而非落到拓扑排序里变 KeyError。"""
+    with pytest.raises(DagValidationError, match="概念 n 的 parent ghost 不在节点集内"):
+        validate_dag((ConceptNode(id="n", canonical_name="N", parent_id="ghost"),), ())
+
+
+def test_self_parent_rejected_with_dedicated_message() -> None:
+    """自父节点在专项检查被拒，错误消息为「不能以自己为父」而非笼统的「存在环」。"""
+    with pytest.raises(DagValidationError, match="概念 n 不能以自己为父"):
+        validate_dag((ConceptNode(id="n", canonical_name="N", parent_id="n"),), ())
+
+
+def test_self_prerequisite_edge_rejected_with_dedicated_message() -> None:
+    """自先修边在专项检查被拒，错误消息为「不能以自己为先修」而非笼统的「存在环」。"""
+    with pytest.raises(DagValidationError, match="概念 n 不能以自己为先修"):
+        validate_dag((ConceptNode(id="n", canonical_name="N"),), (ConceptEdge("n", "n"),))
+
+
+def test_snapshot_dataclasses_are_frozen_and_slotted() -> None:
+    """三个快照数据类均不可变（frozen）且无实例 __dict__（slots）。"""
+    node = ConceptNode(id="n", canonical_name="N")
+    with pytest.raises(FrozenInstanceError):
+        node.difficulty = 4
+    assert not hasattr(node, "__dict__")
+    edge = ConceptEdge(prerequisite_id="a", concept_id="b")
+    with pytest.raises(FrozenInstanceError):
+        edge.prerequisite_id = "c"
+    assert not hasattr(edge, "__dict__")
+    dag = ConceptDag(version=1, note="", nodes=(), edges=())
+    with pytest.raises(FrozenInstanceError):
+        dag.version = 2
+    assert not hasattr(dag, "__dict__")
+
+
+def test_cycle_error_message_lists_exactly_the_cyclic_nodes() -> None:
+    """环报错只点名 indegree>0 的节点：环上 a、b 在列，无辜节点 c 不在消息内。"""
+    nodes = (
+        ConceptNode(id="a", canonical_name="A"),
+        ConceptNode(id="b", canonical_name="B"),
+        ConceptNode(id="c", canonical_name="C"),
+    )
+    edges = (ConceptEdge("a", "b"), ConceptEdge("b", "a"))
+    with pytest.raises(DagValidationError, match="概念图存在环，涉及: a, b") as excinfo:
+        validate_dag(nodes, edges)
+    assert str(excinfo.value) == "概念图存在环，涉及: a, b"

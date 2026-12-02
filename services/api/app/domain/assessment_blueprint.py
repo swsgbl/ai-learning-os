@@ -38,7 +38,9 @@ class CandidateItem:
     item_id: str
     concept_id: str
     difficulty: int = 3
-    question_type: str = "single"
+    #: 缺省必须是 is_objective_type 认可的题型——否则缺省构造的候选会被 build_blueprint
+    #: 静默丢弃（独立复核 2026-12 发现：原缺省 "single" 不在白名单内）
+    question_type: str = "mcq"
 
 
 @dataclass(frozen=True, slots=True)
