@@ -217,6 +217,49 @@ class VoiceViewModelTest {
     }
 
     @Test
+    fun `announce prefers the speech stream and sends no client tts trace`() = runVoiceTest {
+        playback.streamError = null // 流式可用
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+
+        model.sendCommand("start_reading")
+
+        val value = live(model)
+        assertEquals("WAITING_ANSWER", value.status)
+        assertEquals("题干 + 选项各一次流式播放", 2, playback.streamed.size)
+        assertEquals(listOf("start_reading", "question_read", "options_read"), gateway.commands.map { it.second })
+        assertTrue("流式路径零整段合成", gateway.synthesizeTexts.isEmpty())
+        assertTrue("流式路径零客户端 tts 埋点（服务端端点自动埋点为权威）", gateway.traces.none { it.first == "tts" })
+    }
+
+    @Test
+    fun `stream not started falls back to whole clip and keeps tts trace on that path`() = runVoiceTest {
+        // FakeAudioPlaybackEngine.streamError 缺省即 StreamNotStartedException（扬声器未出声）
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+
+        model.sendCommand("start_reading")
+
+        assertEquals("WAITING_ANSWER", live(model).status)
+        assertEquals("每段先试流式", 2, gateway.streamTexts.size)
+        assertEquals("未能开始 → 回落整段 WAV", 2, gateway.synthesizeTexts.size)
+        assertEquals(2, playback.played.size)
+        assertTrue("回落通道保留客户端 tts trace", gateway.traces.any { it.first == "tts" })
+    }
+
+    @Test
+    fun `stream interrupted after audio started fails honestly without fallback`() = runVoiceTest {
+        playback.streamError = com.ailearningos.app.voice.AudioEngineException("语音流中断，可点击重试，或直接点选项作答")
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+
+        model.sendCommand("start_reading")
+
+        val value = live(model)
+        assertEquals("READING_QUESTION", value.status)
+        assertNotNull("出声后的中断必须可见", value.ttsError)
+        assertTrue("出声后不回落整段（已经读了一半，不重播）", gateway.synthesizeTexts.isEmpty())
+        assertTrue(gateway.commands.none { it.second == "question_read" })
+    }
+
+    @Test
     fun `restored during announcement replays current question`() = runVoiceTest {
         gateway.sessions["vs-mid"] = voiceSessionFixture(sessionId = "vs-mid", status = "READING_OPTIONS") to linkedMapOf()
         voiceResumeStore.seed(VoiceResumeSlot("vs-mid", "exam-fixture-0001"))

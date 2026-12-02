@@ -19,10 +19,19 @@ import com.ailearningos.app.data.remote.VoiceIntentRequest
 import com.ailearningos.app.data.remote.VoiceSessionCreateRequest
 import com.ailearningos.app.data.remote.VoiceSynthesizeRequest
 import com.ailearningos.app.data.remote.VoiceTraceRequest
+import com.ailearningos.app.voice.PcmStreamSource
+import com.ailearningos.app.voice.StreamNotStartedException
+import com.ailearningos.app.voice.TTS_STREAM_CHANNELS
+import com.ailearningos.app.voice.TTS_STREAM_FORMAT
+import com.ailearningos.app.voice.ttsStreamSampleRate
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import retrofit2.Response
 
 /**
  * 语音业务面（M12-03）。UI/ViewModel 依赖此接口；测试用 fake 实现。
@@ -32,6 +41,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
  *   客户端不推演 FSM、不缓存答案、不虚构语音结果；
  * - answers 的 event_id 幂等键由客户端生成（UUID）；重放返回既有结果；
  * - synthesize 返回服务端合成的 WAV 字节（播放成败由音频引擎如实反馈）；
+ * - openSpeechStream 打开流式合成（渐进播放）：扬声器出声前的任何失败抛
+ *   [StreamNotStartedException]，调用方回落 synthesize——权威错误由整段通道给出；
  * - trace 是观测通道：调用失败由调用方决定吞掉，绝不影响业务主流程。
  */
 interface VoiceGateway {
@@ -57,7 +68,11 @@ interface VoiceGateway {
 
     suspend fun synthesize(text: String): ByteArray
 
-    suspend fun reportTrace(stage: String, durationMillis: Long, sessionId: String? = null, examId: String? = null, questionId: String? = null)
+    /** 流式合成（渐进播放）：返回 PCM16LE/mono 流的源。HTTP 非 2xx、形态头不是本播放器
+     *  认识的形态、网络错误——一律抛 [StreamNotStartedException]（扬声器尚未出声，可回落） */
+    suspend fun openSpeechStream(text: String): PcmStreamSource
+
+    suspend fun reportTrace(stage: String, durationMillis: Long, sessionId: String? = null, examId: String? = null, questionId: String? = null): Unit
 }
 
 class VoiceRepository(
@@ -127,6 +142,30 @@ class VoiceRepository(
         apiProvider.get().voiceSynthesize(VoiceSynthesizeRequest(text = text)).bytes()
     }
 
+    override suspend fun openSpeechStream(text: String): PcmStreamSource {
+        val response = try {
+            apiProvider.get().voiceSynthesizeStream(VoiceSynthesizeRequest(text = text))
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (cause: Throwable) {
+            // 网络/IO 失败：扬声器还没出声，按「未能开始」回落整段（整段通道给出权威错误）
+            throw StreamNotStartedException(STREAM_NOT_STARTED_MESSAGE)
+        }
+        val body = response.body()
+        if (!response.isSuccessful || body == null) throw StreamNotStartedException(STREAM_NOT_STARTED_MESSAGE)
+        // 线格式经响应头透出；不是本播放器认识的形态（或头缺席）= 不播，回落整段
+        val sampleRate = ttsStreamSampleRate(
+            format = response.headers()[HEADER_AUDIO_FORMAT],
+            channels = response.headers()[HEADER_AUDIO_CHANNELS],
+            sampleRate = response.headers()[HEADER_AUDIO_SAMPLE_RATE],
+        )
+        if (sampleRate == null) {
+            body.close() // Retrofit 2.11 的 Response 没有 close()：关闭响应体即释放连接
+            throw StreamNotStartedException(STREAM_NOT_STARTED_MESSAGE)
+        }
+        return HttpPcmStreamSource(response, sampleRate)
+    }
+
     override suspend fun reportTrace(
         stage: String,
         durationMillis: Long,
@@ -149,6 +188,37 @@ class VoiceRepository(
     private companion object {
         /** 服务端 duration_ms 上限 10 分钟（超出会被 422 拒绝），客户端截断在界内 */
         const val TRACE_MAX_DURATION_MS = 600_000L
+
+        const val STREAM_NOT_STARTED_MESSAGE = "流式语音未能开始"
+
+        const val HEADER_AUDIO_FORMAT = "X-Audio-Format"
+
+        const val HEADER_AUDIO_SAMPLE_RATE = "X-Audio-Sample-Rate"
+
+        const val HEADER_AUDIO_CHANNELS = "X-Audio-Channels"
+    }
+}
+
+/** HTTP 流式 PCM 源：每次 [read] 从响应体读一块（阻塞读移到 IO）；[close] 关闭响应并让阻塞中的读立即失败 */
+private class HttpPcmStreamSource(response: Response<okhttp3.ResponseBody>, override val sampleRate: Int) : PcmStreamSource {
+
+    /** 响应体只取一次：关闭后 body() 可能为 null，而读已关闭的流会抛 IOException（停止路径依赖这一点） */
+    private val body = checkNotNull(response.body())
+
+    private val input = body.byteStream()
+
+    override suspend fun read(): ByteArray? = withContext(Dispatchers.IO) {
+        val buffer = ByteArray(READ_CHUNK_BYTES)
+        val count = input.read(buffer)
+        if (count < 0) null else if (count == buffer.size) buffer else buffer.copyOf(count)
+    }
+
+    override fun close() {
+        body.close()
+    }
+
+    private companion object {
+        const val READ_CHUNK_BYTES = 8192
     }
 }
 

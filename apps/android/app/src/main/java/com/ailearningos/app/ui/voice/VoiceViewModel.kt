@@ -18,6 +18,7 @@ import com.ailearningos.app.data.model.VoiceSession
 import com.ailearningos.app.voice.AudioCaptureEngine
 import com.ailearningos.app.voice.AudioEngineException
 import com.ailearningos.app.voice.AudioPlaybackEngine
+import com.ailearningos.app.voice.StreamNotStartedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -369,10 +370,7 @@ class VoiceViewModel(
         playbackJob = viewModelScope.launch {
             updateLive { it.copy(playing = true, ttsError = null) }
             try {
-                val started = clock()
-                val wav = voice.synthesize(text)
-                reportTraceBestEffort(stage = "tts", durationMillis = clock() - started)
-                playback.play(wav)
+                speak(text)
                 updateLive { it.copy(playing = false) }
                 if (completionEvent != null) {
                     val live = currentLive()
@@ -388,6 +386,24 @@ class VoiceViewModel(
                 // TTS 合成或播放失败：如实显示可重试，不推进状态、不静默假装成功
                 updateLive { it.copy(playing = false, ttsError = "语音播报失败，可点击重试，或直接点选项作答") }
             }
+        }
+    }
+
+    /**
+     * 朗读一段（流式优先，ADR-002「渐进播放」）：缺省走服务端 /synthesize/stream，
+     * 攒够 2 s 即起播——tts 时延由服务端端点自动埋点权威记录，客户端零 trace。
+     * 扬声器出声之前的任何流式失败（[StreamNotStartedException]）回落整段
+     * synthesize → WAV（M12-03 原通道，权威错误由它给出；这条通道的 tts trace 保留）。
+     * 出声之后的中断如实失败，不重播、不谎报完成。
+     */
+    private suspend fun speak(text: String) {
+        try {
+            playback.playStream(voice.openSpeechStream(text))
+        } catch (_: StreamNotStartedException) {
+            val started = clock()
+            val wav = voice.synthesize(text)
+            reportTraceBestEffort(stage = "tts", durationMillis = clock() - started)
+            playback.play(wav)
         }
     }
 
