@@ -1,6 +1,6 @@
 r"""M14-127 tools/ops/production_drift_watch.py 契约测试：production
 drift watch——只读校验生产栈七服务健康与 API/Web 运行镜像是否仍锚定
-M14-124 已批准 tag+sha256 digest。默认 plan 零副作用；execute 需旗标+
+已批准发布镜像的 tag+sha256 digest。默认 plan 零副作用；execute 需旗标+
 精确确认短语；digest fail-closed（tag 相同绝不冒充 digest 通过）；漂移
 或任何失败非零退出；报告仅安全元数据并原子落盘。
 
@@ -715,3 +715,44 @@ def test_bad_report_stem_rejected(tmp_path, bad_stem: str) -> None:
     with pytest.raises(pdw.ReportPathError):
         pdw.write_reports_atomic(report, tmp_path, bad_stem)
     assert not list(tmp_path.glob("*.json"))
+
+
+# ---------------------------------------------------------------- 锚点批次一致性（2026-12-02 补）
+
+
+def test_anchor_release_label_names_both_anchor_tags() -> None:
+    """ANCHOR_RELEASE_LABEL 与 EXPECTED_ANCHORS 同步：标签里必须出现两个锚点 tag 的 tag 段。"""
+    label = pdw.ANCHOR_RELEASE_LABEL
+    for service in ("api", "web"):
+        tag_part = pdw.EXPECTED_ANCHORS[service].tag.split(":", 1)[1]
+        assert tag_part in label, f"{pdw.ANCHOR_RELEASE_LABEL!r} 未提及 {service} 锚点 tag {tag_part}"
+
+
+def test_plan_report_markdown_carries_anchor_release_label() -> None:
+    """报告的锚点段落带批次标签——读报告的人能对上「这是哪一批已批准镜像」。"""
+    md_text = pdw.render_markdown(_plan_style_report())
+    assert f"锚点（已批准的生产发布镜像，常量烘烤；{pdw.ANCHOR_RELEASE_LABEL}）" in md_text
+
+
+def test_ops_readme_anchors_match_code() -> None:
+    """ops README 的锚点段落与常量一致——改锚点漏改文档即失败。"""
+    ops_text = OPS_README.read_text(encoding="utf-8")
+    for service in ("api", "web"):
+        anchor = pdw.EXPECTED_ANCHORS[service]
+        assert anchor.digest_ref in ops_text, f"ops README 缺 {service} 锚点 digest"
+        assert anchor.tag in ops_text, f"ops README 缺 {service} 锚点 tag"
+
+
+RUNBOOK = REPO_ROOT / "docs" / "PUBLIC_EDGE_DEPLOYMENT.md"
+ANCHOR_SYNC_STEP = "镜像切换后同步 drift-watch 锚点"
+
+
+def test_runbook_requires_anchor_sync_after_image_switch() -> None:
+    """运维手册必须有「镜像切换后同步锚点」步骤并带 execute 确认短语；ops README
+    指向同一节——2026-09-27 公网上线后正是漏了这一步，检测器连续 66 天恒 drift=true。"""
+    runbook = RUNBOOK.read_text(encoding="utf-8")
+    assert ANCHOR_SYNC_STEP in runbook
+    assert ANCHOR_SYNC_STEP in OPS_README.read_text(encoding="utf-8")
+    section = runbook[runbook.index(ANCHOR_SYNC_STEP):]
+    assert pdw.CONFIRM_PHRASE in section[:3000]
+    assert "EXPECTED_ANCHORS" in section[:3000]

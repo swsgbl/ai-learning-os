@@ -1581,8 +1581,14 @@ ephemeral 127.0.0.1 动态端口接收器 + 真实 CLI 子进程实证真实 2xx
 
 ## production_drift_watch.py（M14-127）
 
-production drift watch：只读校验生产栈是否仍锚定 M14-124 已批准发布镜像
-（补 M14-124 生产切换后「健康监控不校验发布镜像锚点」的运维缺口）。
+production drift watch：只读校验生产栈是否仍锚定已批准的生产发布镜像
+（M14-124 落地时补「健康监控不校验发布镜像锚点」的运维缺口）。
+**锚点随镜像切换同步更新**：每次有意切换 api/web 生产镜像，在同一次变更里把
+`EXPECTED_ANCHORS` 的 tag + digest 改成新值并真跑一次 execute 确认 drift=false
+（步骤见 `docs/PUBLIC_EDGE_DEPLOYMENT.md` §8「镜像切换后同步 drift-watch 锚点」）。
+2026-09-27 公网上线后没有同步，
+检测器连续 66 天、6036 份报告恒 drift=true——
+见 `docs/evidence/drift-watch-anchors-2026-12/README.md`。
 M14-12 production_monitor 只证明容器健康，不证明容器跑的镜像没漂移——
 本工具把「七服务健康 + API/Web 运行 tag/运行镜像 ID/锚点 tag 本地解析
 三重 digest 比对」固化为单一 fail-closed 只读工具。开发回合零真实
@@ -1608,10 +1614,11 @@ python tools/ops/production_drift_watch.py --execute \
 - **固定画像 + 常量锚点**：compose project
   `aios-m14-03-production-rehearsal`（--profile local + --profile search
   覆盖七服务：postgres/redis/minio/api/web/livekit/searxng）；API/Web
-  镜像锚点为 M14-124 已批准值（`aios/api:m14-124-production` =
-  `sha256:c99e28c905208bffbc1576f0c5c9e042af18fd356881cee967078ee38323781f`、
-  `aios/web:m14-124-production` =
-  `sha256:d596f0c726ab690359b196a3c3911f9842b94218b4361ee452413d420a38194b`）
+  镜像锚点为已批准的生产发布镜像（当前 `aios/api:m21-production-v1` =
+  `sha256:e7aae51537b1b3962f3ce82372dcca226e1ebc9b4085bc03c98866b7796ddb12`、
+  `aios/web:m22-production-v1` =
+  `sha256:7c1e9f4d984255ded16475baa36648569eceb4febb48efbb8906e541bfc8a26b`；
+  以 `production_drift_watch.py` 的 `EXPECTED_ANCHORS` 为准）
   烘烤为常量——绝不取自请求/env/文件，不可经 CLI 注入。
 - **只读采集面**：① `docker compose ps --format json`（七服务存在性 +
   Health/State；原始 Labels/Ports 绝不保留）；② 逐容器

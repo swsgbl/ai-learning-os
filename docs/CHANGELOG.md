@@ -1,3 +1,17 @@
+## 运维 —— drift-watch 锚点刷新：检测器自 9 月 27 日起连续 66 天常红
+
+- **发现**：生产漂移检测（`tools/ops/production_drift_watch.py`，每 15 分钟一次）盘上 6,236 份报告里
+  6,036 份是 `drift=true`，最后一次 `drift=false` 停在 9 月 27 日 14:30——公网边缘上线（M14-160）
+  重建镜像的那一刻。锚点常量还指着 M14-124 批次，之后任何真实漂移都淹没在常红里；告警分发在
+  本机也从未启用，红得悄无声息。
+- **刷新**：`EXPECTED_ANCHORS` 改为此刻生产在跑的镜像（api `m21-production-v1` = `e7aae515…`、
+  web `m22-production-v1` = `7c1e9f4d…`，取自 `docker inspect` 的运行镜像 ID）。同一分钟新旧
+  工具对照：旧 → drift=true（24/4），新 → **drift=false（28/0）**。
+- **防再犯**：运维手册 §8 新增「镜像切换后同步 drift-watch 锚点」三步；契约测试 +4（批次标签必须
+  点名两个锚点 tag、报告带批次标签、ops README 与常量逐字符一致、手册必须含同步步骤）。
+- **仍未解决**：锚点仍靠手工同步；告警未接通；镜像不带 git sha。见
+  `docs/evidence/drift-watch-anchors-2026-12/README.md` §5。
+
 ## Web —— 减少动效不再全局一刀切（逐处落地）
 
 - **问题**：`globals.css` 的 `@media (prefers-reduced-motion: reduce) { * { animation-duration:
