@@ -654,3 +654,41 @@ python tools/voice/wsl_keepalive.py check                                       
 python tools/voice/wsl_keepalive.py install   --confirm "EXECUTE WSL KEEPALIVE SCHEDULER CHANGE"
 python tools/voice/wsl_keepalive.py uninstall --confirm "EXECUTE WSL KEEPALIVE SCHEDULER CHANGE"
 ```
+
+## FunASR 启动预热与 systemd 单元入库（2026-12-03）
+
+证据与实测对照：`docs/evidence/asr-cold-start-2026-12/README.md`。
+
+- **单元模板在仓库里**：`tools/voice/systemd/aios-funasr.service` / `aios-cosyvoice.service`。
+  此前这两个单元是手写在 WSL 的 `/etc/systemd/system` 里的，仓库没有副本——`aios-funasr`
+  漏了 `bootstrap_funasr_wsl.sh` 的 `--model sensevoice --device cpu`，以缺省 `--model auto`
+  起来：预加载的是没人调用的 Fun-ASR-Nano（常驻 5.6 GB），API 真正用的 sensevoice 要等
+  **首个请求**才加载，WSL 每次重启后第一次识别要等 ~15 s。
+- **启动参数**：单元与 bootstrap 脚本是同一组，契约测试钉在一起
+  （`services/api/tests/test_voice_systemd_units.py`）。
+- **启动预热**（`ExecStartPost=-`，`tools/voice/funasr_warmup.py`）：等 `/health` 200，再用仓库
+  自带的语音样本 `funasr_warmup_sample.wav` 发一次转写并核对文本是「预热完成」——判据是
+  「已知音频 → 已知文本」，不只是 HTTP 200。样本必须是真实语音：sensevoice 挂了 fsmn-vad，
+  纯静音会被 VAD 整段跳过，ASR 模型根本不执行。前缀 `-` 表示预热失败只进 journal、不判启动
+  失败；预热期间 `systemctl is-active` 显示 `activating (post)`，属正常。
+- CosyVoice 单元不需要预热：bridge 加载完模型后自己先合成一遍才把 `/health` 置 200。
+
+```bash
+# 安装 / 更新单元（在 WSL 内以 root；渲染 @REPO_ROOT@ / @SERVICE_USER@，daemon-reload + enable；
+# 幂等，覆盖前备份为 .bak-<时间戳>；不会 restart 任何服务）
+wsl.exe -d Ubuntu -u root --exec bash "/mnt/d/AI Learning OS/<repo-dir>/tools/voice/install_systemd_units.sh" --user <NAME>
+# 只看渲染结果（零写入，不需要 root）
+bash tools/voice/install_systemd_units.sh --dry-run --user hongfu
+# 让新单元对运行中的服务生效（预热完成才返回），然后核对
+wsl.exe -d Ubuntu -u root --exec systemctl restart aios-funasr
+wsl.exe -d Ubuntu -u root --exec systemctl show aios-funasr -p ActiveState -p SubState -p TimeoutStartUSec
+wsl.exe -d Ubuntu -u root --exec journalctl -u aios-funasr --since -5min | grep funasr-warmup
+```
+
+核对点：`/health` 为 `device=cpu` 且 `models_loaded` 只有 `sensevoice`；journal 里有
+`[funasr-warmup] ok: ready after …s, warmup request …s, text='预热完成'`。回滚：把
+`/etc/systemd/system/aios-funasr.service.bak-<时间戳>` 拷回原名，`daemon-reload` 后 restart。
+
+**仍存在的边界**：到就绪的总时间里约 80 s 花在 import 上（venv 在 `/mnt/d` 的 9p 挂载上，
+单独 `import torch` 就要 8.5 s；冷启动更久）。只影响服务启动/重启，不影响单个请求；要再
+压下去需要把 venv 放到 Linux 文件系统，属部署布局变更，未做。

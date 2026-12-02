@@ -41,6 +41,7 @@ BOOTSTRAP_COSYVOICE = TOOLS_VOICE / "bootstrap_cosyvoice_wsl.sh"
 BRIDGE = TOOLS_VOICE / "cosyvoice_openai_bridge.py"
 SMOKE = TOOLS_VOICE / "smoke_local_voice.py"
 REACHABILITY = TOOLS_VOICE / "compose_voice_reachability.sh"
+INSTALL_SYSTEMD_UNITS = TOOLS_VOICE / "install_systemd_units.sh"
 RUNTIME_REQUIREMENTS = TOOLS_VOICE / "cosyvoice-runtime-requirements.txt"
 EVIDENCE_PS1 = TOOLS_VOICE / "run_api_tests.ps1"
 
@@ -132,8 +133,8 @@ def bridge():
 @pytest.mark.skipif(BASH is None, reason="bash 不可用（bootstrap 脚本语法检查需要 bash）")
 @pytest.mark.parametrize(
     "script",
-    [BOOTSTRAP_FUNASR, BOOTSTRAP_COSYVOICE, REACHABILITY],
-    ids=["funasr", "cosyvoice", "reachability"],
+    [BOOTSTRAP_FUNASR, BOOTSTRAP_COSYVOICE, REACHABILITY, INSTALL_SYSTEMD_UNITS],
+    ids=["funasr", "cosyvoice", "reachability", "install-systemd-units"],
 )
 def test_bash_scripts_pass_bash_n(script: Path) -> None:
     command = _bash_syntax_command(script)

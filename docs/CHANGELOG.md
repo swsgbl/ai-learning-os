@@ -1,3 +1,20 @@
+## 语音 —— 修复：WSL 重启后第一次语音识别要等 ~15 s
+
+- **根因**：`aios-funasr` 的 systemd 单元是 10 月手写在 WSL 里的，仓库没有副本，且漏了 bootstrap 脚本的
+  `--model sensevoice --device cpu`。缺省 `--model auto` 预加载的是没人调用的 Fun-ASR-Nano（常驻 5.6 GB，
+  venv 其实是 CPU 版 torch），而主 API 真正用的 sensevoice 要等**首个请求**才加载。之前记成「闲置后冷启动」
+  是误判——journal 显示模型是 23:05 第一个请求到来时才加载的，距服务启动 5.5 小时。
+- **修复**：单元模板入库（`tools/voice/systemd/`）+ 安装脚本；启动参数与 bootstrap 钉在一起；启动预热
+  （`ExecStartPost`）等 `/health` 200 后用仓库自带的语音样本转写并核对文本。样本必须是真实语音——实测
+  纯静音会被 fsmn-vad 整段跳过，ASR 模型根本不执行。
+- **真机实测**：重启后第一个真实请求 **14.83 s → 0.228 s**；`/health` 由 `device: cuda` + 两个模型变为
+  `device: cpu` + 只有 `sensevoice`；进程 RSS **5.6 GB → 2.0 GB**；首次推理的一次性开销（1.07 s）在启动期
+  吃掉；启动横幅的时间戳不再晚几个小时。
+- **测试**：预热脚本 29 条（含真实回环端到端与代理环境对照）+ 单元/安装脚本 9 条契约；突变检查 14 项
+  全部检出。主 API 同款 provider 的真实引擎冒烟通过。
+- **仍在**：到就绪的 97 s 里 80 s 是 venv 在 `/mnt/d`（9p）上的 import 开销，只影响启动，不影响请求。
+  见 `docs/evidence/asr-cold-start-2026-12/README.md`。
+
 ## 运维 —— drift-watch 锚点刷新：检测器自 9 月 27 日起连续 66 天常红
 
 - **发现**：生产漂移检测（`tools/ops/production_drift_watch.py`，每 15 分钟一次）盘上 6,236 份报告里

@@ -1,0 +1,29 @@
+# AIOS FunASR（SenseVoiceSmall，8010）
+# 模板：tools/voice/systemd/aios-funasr.service，由 tools/voice/install_systemd_units.sh 渲染安装
+# （仓库根、服务用户两个占位符替换为实际值）。/etc/systemd/system 下的副本不要手改——重装会被覆盖。
+[Unit]
+Description=AIOS FunASR (SenseVoiceSmall, port 8010)
+After=network.target
+
+[Service]
+Type=simple
+# 启动参数与 bootstrap_funasr_wsl.sh 是同一组（契约测试锁定）。
+# 不能用缺省 --model auto：venv 是 CPU 版 torch、没装 vLLM，auto 会预加载 Fun-ASR-Nano
+# （退回 AutoModel，常驻 ~5.6 GB 却从不被调用），而 API 实际使用的 sensevoice 要等
+# 首个请求才加载——每次 WSL 重启后第一次识别都要等 ~15 s。
+ExecStart="@REPO_ROOT@/artifacts/voice/funasr/venv/bin/funasr-server" --host 0.0.0.0 --port 8010 --model sensevoice --device cpu
+# 启动预热：等 /health 200，再用已知语音样本转写并核对文本（tools/voice/funasr_warmup.py）。
+# 前缀 "-"：预热失败只进 journal，不判启动失败——服务照常可用。
+# 预热期间 systemctl is-active 显示 activating (post)，属正常。
+ExecStartPost=-/usr/bin/python3 "@REPO_ROOT@/tools/voice/funasr_warmup.py"
+# stdout 进 journal 是块缓冲：不设此项，启动横幅的时间戳会比真实时刻晚几个小时
+Environment=PYTHONUNBUFFERED=1
+# venv 在 /mnt/d（9p）上，冷启动导入 torch/funasr 要数分钟；ExecStartPost 受此时限约束，
+# 必须大于预热脚本自己的等待时限（900 s），否则预热还没放弃，systemd 已先判启动超时
+TimeoutStartSec=20min
+Restart=always
+RestartSec=10
+User=@SERVICE_USER@
+
+[Install]
+WantedBy=multi-user.target
