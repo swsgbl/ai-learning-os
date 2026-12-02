@@ -4,6 +4,8 @@
 复现 `docs/evidence/voice-upgrade-2026-12/README.md` 的数字：
 - TTS 整段：POST <tts>/audio/speech（WAV）——延迟、音频时长、RTF；
 - TTS 流式：POST <tts>/audio/speech/stream（逐块 PCM16）——首字节、总时长、字节数；
+- 流式到达节奏（--cadence）：各爆发块的时长/到达间隔、不断续所需的起播提前量——
+  播放器抖动缓冲阈值与桥接块长（COSYVOICE_BRIDGE_STREAM_HOP_TOKENS）的客观依据；
 - ASR：POST <asr>/audio/transcriptions（multipart WAV）——延迟、转写文本。
 
 每种文本预热一次后取 N 次中位数。只做只读请求，不改变任何引擎状态。
@@ -95,17 +97,79 @@ def tts_stream(endpoint: str, text: str, model: str, sample_rate: int = 24000) -
             "audio_s": total_bytes / 2 / sample_rate, "bytes": total_bytes}
 
 
+#: 两次读到达间隔小于此值视为同一个「爆发块」（引擎一次产出的音频经网络拆成多次读）
+BURST_GAP_SECONDS = 0.002
+
+
+def analyse_cadence(arrivals: list[tuple[float, int]], sample_rate: int) -> dict[str, object]:
+    """流式到达节奏（纯函数）：arrivals = [(到达时刻 s, 字节数)]，按请求发出计时。
+
+    - bursts_s：各爆发块的音频时长（秒）；gaps_ms：相邻爆发块的到达间隔；
+    - required_lead_ms：边到边播、各块首尾相接时最薄的一个播放期限的盈亏
+      = max(第 k 块到达时刻 − 首块到达时刻 − 前面各块总时长)。正值 = 不提前起播就会
+      欠载这么多（可听断续）；负值 = 不提前起播也有这么多余量。这是播放器抖动缓冲
+      阈值与桥接块长的客观依据。
+    """
+    if not arrivals:
+        return {"first_byte_ms": 0, "total_ms": 0, "audio_s": 0.0, "bursts_s": [], "gaps_ms": [], "required_lead_ms": 0}
+    bursts: list[list[float]] = []  # [到达时刻, 音频时长]
+    for arrived, size in arrivals:
+        seconds = size / 2 / sample_rate
+        if bursts and arrived - bursts[-1][0] < BURST_GAP_SECONDS:
+            bursts[-1][1] += seconds
+        else:
+            bursts.append([arrived, seconds])
+    if len(bursts) == 1:
+        slack = 0.0  # 只有首块：没有第二个播放期限
+    else:
+        slack = -float("inf")
+    played = bursts[0][1]  # 首块到达即起播：它的时长就是第二块的播放期限
+    for arrived, seconds in bursts[1:]:
+        slack = max(slack, arrived - bursts[0][0] - played)
+        played += seconds
+    return {
+        "first_byte_ms": round(bursts[0][0] * 1000),
+        "total_ms": round(arrivals[-1][0] * 1000),
+        "audio_s": round(sum(seconds for _t, seconds in bursts), 2),
+        "bursts_s": [round(seconds, 2) for _t, seconds in bursts],
+        "gaps_ms": [round((bursts[index + 1][0] - bursts[index][0]) * 1000) for index in range(len(bursts) - 1)],
+        # 最薄的一个播放期限的盈亏：正 = 不提前起播就会断续这么多；负 = 不提前也有这么多余量
+        "required_lead_ms": round(slack * 1000),
+    }
+
+
+def tts_stream_cadence(endpoint: str, text: str, model: str, sample_rate: int = 24000) -> dict[str, object]:
+    """流式：记录每次读的到达时刻与字节数（read1 = 至多一次底层读，到多少记多少）。"""
+    request = urllib.request.Request(f"{endpoint}/audio/speech/stream", data=json.dumps({"input": text, "model": model}).encode(),
+                                     headers={"Content-Type": "application/json"})
+    started = time.perf_counter()
+    arrivals: list[tuple[float, int]] = []
+    with urllib.request.urlopen(request, timeout=180) as response:
+        if response.headers.get("X-Sample-Rate"):
+            sample_rate = int(response.headers["X-Sample-Rate"])
+        read1 = getattr(response, "read1", None)
+        while True:
+            chunk = read1(65536) if read1 else response.read(65536)
+            if not chunk:
+                break
+            arrivals.append((time.perf_counter() - started, len(chunk)))
+    return analyse_cadence(arrivals, sample_rate)
+
+
 def asr(endpoint: str, wav_bytes: bytes) -> dict[str, object]:
     ms, data = _post_multipart(f"{endpoint}/audio/transcriptions", wav_bytes)
     return {"ms": ms, "text": json.loads(data).get("text", "")}
 
 
-def run(tts: str, asr_endpoint: str | None, *, runs: int, model: str, stream: bool) -> dict[str, object]:
+def run(tts: str, asr_endpoint: str | None, *, runs: int, model: str, stream: bool,
+        cadence: bool = False, texts: dict[str, str] | None = None) -> dict[str, object]:
     report: dict[str, object] = {"tts_endpoint": tts, "model": model, "runs": runs, "tts": {}, "asr": {}}
+    texts = texts or TEXTS
+    report["texts"] = texts  # 证据归档：数字对应的文本原样入档
     tts_whole(tts, "预热。", model)
     if stream:
         tts_stream(tts, "预热。", model)
-    for name, text in TEXTS.items():
+    for name, text in texts.items():
         rows = [tts_whole(tts, text, model) for _ in range(runs)]
         entry: dict[str, object] = {
             "chars": len(text),
@@ -117,6 +181,15 @@ def run(tts: str, asr_endpoint: str | None, *, runs: int, model: str, stream: bo
             streams = [tts_stream(tts, text, model) for _ in range(runs)]
             entry["stream_first_byte_ms"] = round(median([s["first_byte_ms"] for s in streams]))
             entry["stream_total_ms"] = round(median([s["total_ms"] for s in streams]))
+        if cadence:
+            cadences = [tts_stream_cadence(tts, text, model) for _ in range(runs)]
+            leads = [float(c["required_lead_ms"]) for c in cadences]
+            entry["stream_cadence"] = {  # type: ignore[index]
+                "required_lead_ms_max": max(leads),
+                "required_lead_ms_median": median(leads),
+                "bursts_s_run1": cadences[0]["bursts_s"],
+                "gaps_ms_run1": cadences[0]["gaps_ms"],
+            }
         report["tts"][name] = entry  # type: ignore[index]
         if asr_endpoint:
             # 用整段 WAV 作为 ASR 输入（与证据文档同口径）
@@ -139,12 +212,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--runs", type=int, default=4)
     parser.add_argument("--no-stream", action="store_true", help="只测整段 WAV（旧版 bridge 没有 /stream）")
+    parser.add_argument("--cadence", action="store_true",
+                        help="流式到达节奏：爆发块时长/间隔、不断续所需起播提前量（需流式；每档文本另跑 N 次）")
+    parser.add_argument("--text", action="append", default=[], metavar="NAME=TEXT",
+                        help="追加/覆盖一档文本（可重复）；用于复现特定证据")
     parser.add_argument("--json", action="store_true", help="只输出 JSON（供证据归档）")
     args = parser.parse_args(argv)
     if args.runs < 1:
         parser.error("--runs 必须 ≥ 1")
+    if args.cadence and args.no_stream:
+        parser.error("--cadence 需要流式端点（不能与 --no-stream 同用）")
+    texts = dict(TEXTS)
+    for item in args.text:
+        name, separator, text = item.partition("=")
+        if not separator or not name or not text:
+            parser.error(f"--text 形如 名字=文本，收到 {item!r}")
+        texts[name] = text
     sys.stdout.reconfigure(encoding="utf-8")
-    report = run(args.tts, args.asr or None, runs=args.runs, model=args.model, stream=not args.no_stream)
+    report = run(args.tts, args.asr or None, runs=args.runs, model=args.model, stream=not args.no_stream,
+                 cadence=args.cadence, texts=texts or None)
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=1))
         return 0
@@ -152,7 +238,13 @@ def main(argv: list[str] | None = None) -> int:
     for name, entry in report["tts"].items():  # type: ignore[union-attr]
         stream_note = (f" | stream first-byte {entry['stream_first_byte_ms']:.0f} ms, total {entry['stream_total_ms']:.0f} ms"
                        if "stream_first_byte_ms" in entry else "")
-        print(f"  {name:6s} chars={entry['chars']:3d} audio={entry['audio_s']:5.2f}s | whole {entry['whole_ms']:6.0f} ms (RTF {entry['whole_rtf']:.2f}){stream_note}")
+        cadence_note = ""
+        if "stream_cadence" in entry:
+            cadence = entry["stream_cadence"]
+            lead = cadence["required_lead_ms_max"]
+            cadence_note = (f" | bursts {cadence['bursts_s_run1']} s | 不断续所需提前量 max {lead:+.0f} ms"
+                            f"（{'无需提前' if lead <= 0 else '不提前会断续'}）")
+        print(f"  {name:6s} chars={entry['chars']:3d} audio={entry['audio_s']:5.2f}s | whole {entry['whole_ms']:6.0f} ms (RTF {entry['whole_rtf']:.2f}){stream_note}{cadence_note}")
     for name, entry in report["asr"].items():  # type: ignore[union-attr]
         print(f"  ASR {name:6s} audio={entry['audio_s']:5.2f}s | {entry['ms']:6.0f} ms (RTF {entry['rtf']:.2f}) | {entry['text'][:40]!r}")
     return 0

@@ -629,9 +629,14 @@ monitoring_pipeline / sidecar / 控制器 / 既有 VBS 与任务）：
 
 - **流式合成**：bridge 新增 `POST /v1/audio/speech/stream`——请求体同 `/v1/audio/speech`，
   响应体是逐块的裸 PCM16/mono 字节（无 WAV 头），线格式在响应头 `X-Audio-Format` /
-  `X-Sample-Rate` / `X-Channels`。整段 WAV 端点契约不变。首块到达即可开始播放：
-  实测首字节 1.3–1.65 s（整段 3.4–9.7 s）。主 API 侧对应
-  `POST /api/v1/voice/synthesize/stream`。
+  `X-Sample-Rate` / `X-Channels`。整段 WAV 端点契约不变。缺省恒定 2 s 块
+  （`COSYVOICE_BRIDGE_STREAM_HOP_TOKENS` / `COSYVOICE_BRIDGE_STREAM_MAX_HOP_TOKENS`，缺省
+  50/50；上游缺省 25 起每块翻倍到 100，长文本会追不上播放）：实测首块 2.36 s 音频、
+  到达 1.4–2.0 s，之后每块 1.0–1.9 s 产出，全程领先播放期限（整段 WAV 为 3.4–9.7 s）。
+  生效块长打在启动日志 `stream hop tokens (first/max)` 一行。主 API 侧对应
+  `POST /api/v1/voice/synthesize/stream`（正常结束的最后一个块是结束标记 `AIOS_TTS_END`，
+  不是音频；流开始后失败则没有它）。到达节奏复现：
+  `python tools/voice/voice_latency_bench.py --asr "" --cadence`。
 - **预热**：模型加载完成后在加载线程里先跑一遍流式合成（缺省开；
   `COSYVOICE_BRIDGE_WARMUP=0` 关闭），首轮 25 s 的内核编译不再落在第一个用户请求上。
   `/health` 200 仍是「可立即服务」。

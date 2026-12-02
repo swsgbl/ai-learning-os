@@ -67,6 +67,7 @@ class _FakeTts:
         self._chunks = chunks
         self._fail_on_call = fail_on_call
         self.token_hop_len = 25
+        self.token_max_hop_len = 100
         self.calls: list[dict[str, object]] = []
 
     def tts(self, *, stream=False, speed=1.0, **model_input):
@@ -75,7 +76,8 @@ class _FakeTts:
             raise RuntimeError("boom-secret-path-should-not-leak")
         for chunk in self._chunks:
             if stream:
-                self.token_hop_len = min(100, self.token_hop_len * 2)  # 上游缺陷：翻倍后不复位
+                # 上游公式：min(上限, 块长×2)——缺省 25/100 每块翻倍且不在请求开头复位
+                self.token_hop_len = min(self.token_max_hop_len, self.token_hop_len * 2)
             yield {"tts_speech": _FakeFlat(chunk)}
 
 
@@ -250,6 +252,49 @@ def test_stream_hop_reset_is_skipped_when_design_value_unknown() -> None:
     for _ in range(2):
         client.post("/v1/audio/speech/stream", json=_body())
     assert [c["hop_at_start"] for c in model.model.calls] == [25, 100]  # 设计值未知 → 不干预
+
+
+def test_stream_hop_config_pins_constant_chunk_length(capsys) -> None:
+    """缺省恒定 2 s 块（50/50）：加载后把首块与上限都写进引擎句柄——上游的
+    min(上限, 块长×2) 从此不增长。真机实测（docs/evidence/voice-upgrade-2026-12/）：
+    翻倍方案 4 s 的块要 2.0–2.6 s 才产出、长文本需 0.31–0.60 s 起播提前量才不断续；
+    恒定 2 s 块每块 1.1–1.6 s 产出、全程领先播放期限。只动本进程句柄。"""
+    model = _FakeModel([[0.5], [0.25]])
+    client = _client(model)
+    bridge = sys.modules["cosyvoice_openai_bridge_stream"]
+    assert (bridge.STREAM_HOP_TOKENS, bridge.STREAM_MAX_HOP_TOKENS) == (50, 50)
+    client.app.state.engine._apply_stream_hop(model.model)
+    assert (model.model.token_hop_len, model.model.token_max_hop_len) == (50, 50)
+    assert client.app.state.engine._token_hop_len_design == 50
+    assert "stream hop tokens (first/max): 50/50" in capsys.readouterr().out  # 生效值可从启动日志核对
+    for _ in range(3):
+        assert client.post("/v1/audio/speech/stream", json=_body()).status_code == 200
+    assert [call["hop_at_start"] for call in model.model.calls] == [50, 50, 50]
+    assert model.model.token_hop_len == 50  # 每块之后仍是 50：min(50, 100)
+    assert client.get("/health").json() == {"status": "ok", "model": MODEL_NAME}  # /health 形状回归锁不动
+
+
+def test_stream_hop_config_is_validated_and_overridable(monkeypatch) -> None:
+    for bad in ("abc", "0", "-5", "2.5"):
+        monkeypatch.setenv("COSYVOICE_BRIDGE_STREAM_HOP_TOKENS", bad)
+        with pytest.raises(ValueError, match="正整数"):
+            _load_bridge()
+    monkeypatch.setenv("COSYVOICE_BRIDGE_STREAM_HOP_TOKENS", "25")
+    monkeypatch.setenv("COSYVOICE_BRIDGE_STREAM_MAX_HOP_TOKENS", "100")
+    bridge = _load_bridge()
+    assert (bridge.STREAM_HOP_TOKENS, bridge.STREAM_MAX_HOP_TOKENS) == (25, 100)  # 显式配置可回到上游缺省形态
+    monkeypatch.setenv("COSYVOICE_BRIDGE_STREAM_MAX_HOP_TOKENS", "20")
+    with pytest.raises(ValueError, match="不得小于"):
+        _load_bridge()
+
+
+def test_stream_hop_apply_is_skipped_without_upstream_attributes() -> None:
+    class _Bare:
+        pass
+
+    client = _client(_FakeModel([[0.5]]))
+    client.app.state.engine._apply_stream_hop(_Bare())
+    assert client.app.state.engine._token_hop_len_design is None  # 上游属性不存在 → 不干预
 
 
 def test_prompt_features_are_extracted_once_and_reused() -> None:

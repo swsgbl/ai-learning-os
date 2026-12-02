@@ -84,6 +84,11 @@ class TtsProvider(Protocol):
 
 #: 流式端点的线格式（裸 PCM 块序列；参数经响应头透出）
 TTS_STREAM_FORMAT = "pcm_s16le"
+#: 流结束标记：正常结束的最后一个块（不是音频）。渐进播放客户端只有看到它才把朗读
+#: 记为完成；流中途失败时没有标记，客户端据此如实失败——而不是把截断的音频当作完整
+#: 播报。不用「连接中断」当信号：BaseHTTPMiddleware / 反向代理都可能把异常退出转成
+#: 干净结束（Starlette 0.48 实测）。
+TTS_STREAM_END_MARKER = b"AIOS_TTS_END"
 
 
 class StreamingTtsProvider(Protocol):
@@ -416,8 +421,9 @@ class LocalCosyVoiceTtsProvider:
     async def synthesize_stream(self, text: str) -> AsyncIterator[bytes]:
         """流式合成（独立复核 2026-12 升级）：逐块产出 PCM16/mono 字节。
 
-        走 bridge 的 `/v1/audio/speech/stream`（上游 token 级流式：首块 ≈ 1 s
-        音频，之后逐块加倍）。请求形状与整段路径同源（model/input）；bridge 的
+        走 bridge 的 `/v1/audio/speech/stream`（上游 token 级流式：bridge 缺省恒定
+        2 s 块，首块含提示音补齐 ≈2.4 s，每块 1.1–1.6 s 产出）。请求形状与整段路径
+        同源（model/input）；bridge 的
         可选 Bearer 鉴权同款（空 key 不发头）；非 200 与网络错误沿用整段路径的
         固定脱敏文案（不回显 endpoint）。采样率以响应头 X-Sample-Rate 为准。
         """

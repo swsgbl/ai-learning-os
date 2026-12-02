@@ -103,3 +103,13 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* 强制颜色（高对比）模式下系统会抹掉 box-shadow 与自定义属性颜色：focus-visible:ring-2
+   + focus-visible:outline-none 的环式焦点指示消失，上面的 var(--color-ring) 描边也失去
+   对比。统一退回系统色描边。不分层书写：utilities 层的 outline-none 只在层内生效。 */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+}

@@ -268,7 +268,28 @@ describe("voice-studio.tsx：朗读事件化（自动朗读不经 effect）+ 服
   });
 
   it("重复读题按钮仍可用（speakQuestion 直接以当前题调用）", () => {
-    expect(VOICE_SOURCE).toMatch(/onClick=\{\(\) => void speakQuestion\(question, view\.session\.question_index, view\.questionTotal\)\}/);
+    expect(VOICE_SOURCE).toMatch(/const repeatQuestion = \(\) => \{[\s\S]*?speakQuestion\(question, view\.session\.question_index, view\.questionTotal\)/);
+    expect(VOICE_SOURCE).toContain("onClick={repeatQuestion}");
+  });
+
+  // 独立复核 2026-12（modern-web-guidance accessibility）：朗读期间按钮用 aria-disabled
+  // 而非 disabled（保持可聚焦，读完后焦点还在），激活由 repeatQuestion 的 JS 守卫拦下；
+  // 名称保持稳定（不在「重复读题/正在朗读」之间切换）。
+  it("重复读题按钮：aria-disabled + JS 守卫（disabled 会把按钮移出焦点序），名称稳定", () => {
+    const repeatMatch = VOICE_SOURCE.match(/<Button[^>]*?onClick=\{repeatQuestion\}[\s\S]*?<\/Button>/);
+    expect(repeatMatch).not.toBeNull();
+    expect(repeatMatch![0]).toContain("aria-disabled={speaking}");
+    expect(repeatMatch![0]).not.toMatch(/\sdisabled=/);
+    expect(repeatMatch![0]).toContain('aria-label="重复读题"');
+    expect(VOICE_SOURCE).toMatch(/const repeatQuestion = \(\) => \{\s*if \(speaking\) return;\s*setError\(null\);/);
+    expect(repeatMatch![0]).not.toContain("animate-pulse"); // 无人可停的持续动画
+  });
+
+  it("朗读阶段指示器：准备/朗读中两态，由 onStarted（扬声器出声）切换；结束后清空", () => {
+    expect(VOICE_SOURCE).toContain("<SpeakingIndicator phase={speakState.phase} segment={speakState.segment} />");
+    expect(VOICE_SOURCE).toContain('setSpeakState({ phase: "preparing", segment })');
+    expect(VOICE_SOURCE).toContain('onStarted: () => setSpeakState({ phase: "speaking", segment })');
+    expect(VOICE_SOURCE).toMatch(/finally \{\s*setSpeaking\(false\);\s*setSpeakState\(null\);/);
   });
 
   it("speaking 状态生命周期（开始/结束/失败文案）与提交时 TTS 停止保留", () => {

@@ -64,5 +64,28 @@
     "default_routes": ["WLAN 192.168.5.1 metric 0 (used for internet, source 192.168.5.4)", "Ethernet 192.168.1.1 metric 0"],
     "tailscale": "installed"
   },
+  "stream_cadence_hop_decision": {
+    "metric": "required_lead_ms = max(第 k 块到达 − 首块到达 − 前面各块总时长)；正 = 不提前起播就会断续这么多；负 = 不提前起播也有这么多余量",
+    "upstream_default_hop_25_double_to_100_reset_per_request": {
+      "where": "生产 bridge 8011（#517 代码），入库工具 voice_latency_bench.py --cadence，runs=6，文本为工具缺省的 SQL 题干",
+      "short_30chars": {"audio_s": 6.08, "whole_wav_ms": 3671, "stream_first_byte_ms": 1756, "stream_total_ms": 4546, "bursts_s_run1": [1.36, 2.0, 2.36], "required_lead_ms_max": 138, "required_lead_ms_median": 100},
+      "medium_65chars": {"audio_s": 14.52, "whole_wav_ms": 7396, "stream_first_byte_ms": 1527, "stream_total_ms": 9237, "bursts_s_run1": [1.36, 1.36, 0.64, 4.0, 4.0, 1.24], "required_lead_ms_max": 1283, "required_lead_ms_median": 301},
+      "long_92chars": {"audio_s": 17.0, "whole_wav_ms": 9383, "stream_first_byte_ms": 1612, "stream_total_ms": 10910, "bursts_s_run1": [1.36, 2.0, 4.0, 4.0, 0.64, 1.36, 2.0, 0.92], "required_lead_ms_max": 546, "required_lead_ms_median": 296},
+      "four_second_burst_takes_s": [1.95, 2.63],
+      "shorter_texts_probe_runs_8_required_lead_ms_median_max": {"short": [-856, -85], "medium": [36, 200], "long": [309, 604]}
+    },
+    "constant_2s_hop_50_50": {
+      "where": "临时实例 18011（本迭代的桥接代码，缺省 50/50），探针 httpx iter_bytes，runs=6，文本见 README §7.2；与生产实例共存于同一 GPU（两者均空闲）",
+      "short": {"audio_s": 2.3, "first_byte_ms": 1430, "total_ms": 1430, "bursts_s_run1": [2.36]},
+      "medium": {"audio_s": 6.3, "first_byte_ms": 1910, "total_ms": 4020, "bursts_s_run1": [2.36, 2.0, 2.0, 0.36]},
+      "long": {"audio_s": 12.0, "first_byte_ms": 1810, "total_ms": 8060, "bursts_s_run1": [2.36, 2.0, 2.0, 2.0, 2.0, 0.44]},
+      "xlong": {"audio_s": 38.6, "first_byte_ms": 1990, "total_ms": 27030, "rtf": 0.7},
+      "two_second_burst_takes_s": [0.97, 1.86],
+      "required_lead_ms_max_all_texts": -85,
+      "boundary_continuity": {"utterances": 3, "boundaries": 8, "worst_boundary_sample_jump_vs_in_burst_p99_9_slope": 0.22, "method": "numpy：块边界处 |x[b]−x[b−1]| 相对块内相邻样本差 99.9 分位；爆音/拼接缝会表现为数倍"},
+      "like_for_like_with_committed_tool_on_production": "pending：生产 bridge 部署本迭代后用同一工具补测并回填"
+    },
+    "playback_first_sound_estimate_constant_2s_hop_ms": {"prime_ms": 80, "short": 1510, "medium": 1990, "long": 1890, "whole_wav_channel_ms": [3377, 7482, 9685], "note": "本机直连；公网路径另加约 80–150 ms（见 network_facts / ADR-003）"}
+  },
   "method": "stdlib urllib timing inside WSL against 127.0.0.1 endpoints; medians of 4 runs after one warm-up request; temp bridge on 18011 for upgraded code, production 8011 for baseline"
 }

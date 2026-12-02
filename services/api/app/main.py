@@ -268,6 +268,11 @@ def create_app(
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        # 跨源（Web 与 API 端口不同，本地开发即如此）时浏览器只让脚本读到安全清单里的
+        # 响应头：语音通道身份与流式线格式必须显式暴露，否则客户端读不到 X-Audio-*，
+        # 渐进播放会静默退回整段 WAV。
+        expose_headers=["X-Voice-Provider", "X-Voice-Fallback", "X-Audio-Format",
+                        "X-Audio-Sample-Rate", "X-Audio-Channels"],
     )
 
     @app.middleware("http")

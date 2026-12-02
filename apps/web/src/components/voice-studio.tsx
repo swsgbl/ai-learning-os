@@ -9,7 +9,9 @@
 // 语义不变；R1：零客户端 tts 埋点——tts 时延由服务端 /synthesize 内
 // 自动埋点权威记录，客户端零 /voice/trace 请求）；通道身份经
 // GET /providers 透出（tone 降级如实标注，不谎报真实语音）；收尾停止
-// 服务端播放。M14-251：听写链切到服务端 ASR（recordTranscriptVia
+// 服务端播放。独立复核 2026-12：朗读缺省走流式 /synthesize/stream
+// （Web Audio 攒够 2 s 起播；出声前失败回落整段 WAV；完成凭据是流尾
+// 结束标记），组件侧调用与事件时序不变。M14-251：听写链切到服务端 ASR（recordTranscriptVia
 // ServerAsr：浏览器录音 → 本地 WAV → POST /transcribe → 服务端
 // transcript 唯一权威；浏览器本地听写通道整体移除，asr 时延由
 // 服务端 /transcribe 自动埋点权威记录，客户端零 /voice/trace 请求）；
@@ -45,6 +47,7 @@ import {
   startVoiceSession,
   submitAnswerForSession,
   voiceUnavailableText,
+  type SpeakSegment,
   type VoiceFlowView,
 } from "@/lib/voice-session-flow";
 import { speakWithServerTts, stopServerTtsPlayback } from "@/lib/server-tts";
@@ -54,6 +57,7 @@ import { voiceRoomName } from "@/lib/livekit-voice-input";
 import { stopActiveRecording } from "@/lib/wav-recorder";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Waveform } from "@/components/voice/waveform";
+import { SpeakingIndicator, type SpeakPhase } from "@/components/voice/speaking-indicator";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 
@@ -70,6 +74,9 @@ export function VoiceStudio({ paperId }: { paperId: string }) {
   // （上传转写中，不可停）
   const [micPhase, setMicPhase] = useState<"idle" | "connecting" | "recording" | "transcribing">("idle");
   const [speaking, setSpeaking] = useState(false);
+  // 朗读阶段（独立复核 2026-12）：正在读哪一段（题面/选项）+ 出声与否。流式通道
+  // 从请求到首声有约 2 s，UI 如实区分「正在准备」与「朗读中」；不在朗读时为 null。
+  const [speakState, setSpeakState] = useState<{ phase: SpeakPhase; segment: SpeakSegment } | null>(null);
   const [error, setError] = useState<string | null>(null);
   // M14-250：服务端 TTS 通道身份（providers 视图只读透出；尽力而为，
   // 失败缺省 null——徽标缺席不阻塞作答，也不伪造通道事实）
@@ -197,6 +204,7 @@ export function VoiceStudio({ paperId }: { paperId: string }) {
       const current = sessionRef.current;
       if (!sessionId || !current) return;
       setSpeaking(true);
+      setSpeakState({ phase: "preparing", segment: "question" });
       setClarify(null);
       try {
         const session = await speakQuestionWithEvents({
@@ -205,7 +213,13 @@ export function VoiceStudio({ paperId }: { paperId: string }) {
           question: target,
           index: order,
           total,
-          speakPhase: (text) => speakWithServerTts(text),
+          // 阶段更新都发生在 promise 回调内（onStarted = 扬声器出声时刻），非 effect
+          speakPhase: (text, segment) => {
+            setSpeakState({ phase: "preparing", segment });
+            return speakWithServerTts(text, { onStarted: () => setSpeakState({ phase: "speaking", segment }) });
+          },
+          // 命令响应即时对齐：状态框如实显示 READING_*，朗读失败后重试不再先撞 409
+          onSession: applyServerSession,
         });
         if (session) applyServerSession(session);
       } catch (cause) {
@@ -213,6 +227,7 @@ export function VoiceStudio({ paperId }: { paperId: string }) {
         else setError(cause instanceof Error ? cause.message : "语音朗读失败");
       } finally {
         setSpeaking(false);
+        setSpeakState(null);
       }
     },
     [applyServerSession, handleFlowError],
@@ -399,6 +414,14 @@ export function VoiceStudio({ paperId }: { paperId: string }) {
     await submitTranscript(heard);
   };
 
+  // 朗读期间按钮保持可聚焦（aria-disabled 而非 disabled：disabled 会把它移出焦点序，
+  // 读完后焦点回不到这里）；但 aria-disabled 只陈述状态，激活必须在这里拦下。
+  const repeatQuestion = () => {
+    if (speaking) return;
+    setError(null); // 显式重试：清掉上一轮的失败提示（与 listen() 同口径），不让成功重试后还挂着旧错误
+    void speakQuestion(question, view.session.question_index, view.questionTotal);
+  };
+
   return (
     // M14-254：非敏感 DOM 契约属性（真实验收 harness 的锚点，零视觉/
     // 行为变更）——data-voice-studio（根）、data-mic-phase（当前麦克风
@@ -431,7 +454,11 @@ export function VoiceStudio({ paperId }: { paperId: string }) {
       </div>
 
       <Card className="p-5 sm:p-6">
-        <p className="text-xs text-muted">{question.type === "tf" ? "判断" : "选择"}</p>
+        {/* 题型行与朗读状态同占一行、行高固定：指示器出现/消失不挪动题面 */}
+        <div className="flex min-h-4 items-center justify-between gap-3">
+          <p className="text-xs text-muted">{question.type === "tf" ? "判断" : "选择"}</p>
+          {speakState && <SpeakingIndicator phase={speakState.phase} segment={speakState.segment} />}
+        </div>
         <p className="mt-3 font-display text-xl leading-snug">{question.stem}</p>
         <ul className="mt-5 space-y-2">
           {question.options?.map((option) => {
@@ -469,11 +496,12 @@ export function VoiceStudio({ paperId }: { paperId: string }) {
           <Button
             variant="outline"
             size="icon"
-            onClick={() => void speakQuestion(question, view.session.question_index, view.questionTotal)}
-            disabled={speaking}
-            aria-label={speaking ? "正在朗读" : "重复读题"}
+            onClick={repeatQuestion}
+            aria-disabled={speaking}
+            className="aria-disabled:cursor-default aria-disabled:opacity-45"
+            aria-label="重复读题"
           >
-            <Repeat className={speaking ? "animate-pulse" : undefined} aria-hidden="true" />
+            <Repeat aria-hidden="true" />
           </Button>
           {/* M14-251：录音期间按钮保持可用并复用为「停止并提交」；
               M14-252：connecting/transcribing（不可中断且各有超时兜底）

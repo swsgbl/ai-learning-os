@@ -16,10 +16,10 @@
   SAMPLE_CHUNK_SIZE 分块并在块间 yield，避免长 tolist 单次非抢占独占 GIL。
 - 流式合成（独立复核 2026-12 升级）：`POST /v1/audio/speech/stream` 走上游
   token 级流式（stream=True）——LLM 每攒够一个 hop 的语音 token 即经 flow/HiFT
-  产出一段音频（首块 25 token = 1 s @24kHz，之后逐块加倍），逐块返回 PCM16/
+  产出一段音频（缺省恒定 2 s 块，首块 2.36 s，到达即可起播），逐块返回 PCM16/
   mono 字节（格式/采样率/声道数在响应头给出）。原 `/v1/audio/speech`（整段
   WAV）契约不变。实测整段路径延迟随音频时长线性增长（RTF≈0.5：一句 30 字
-  题干 3.4 s、三句 9.3 s），流式把「开始播放」的等待收到首块。
+  题干 3.4 s、三句 9.3 s），流式把「开始播放」的等待收到首块（≈1.9 s）。
 - 加载后预热（COSYVOICE_BRIDGE_WARMUP=1 缺省开启）：首次推理要编译内核/建
   缓存（生产实录首轮 27 s），在加载线程里先跑一遍流式合成，ready 之后第一个
   用户请求不再承担冷启动；预热失败不改变 phase（fail-soft，只打印）。
@@ -58,6 +58,33 @@ DEFAULT_MODEL_NAME = "Fun-CosyVoice3-0.5B-2512"
 STREAM_MEDIA_TYPE = "application/octet-stream"
 #: 加载后预热开关（缺省开；置 0 关闭——例如显存紧张或测试环境无模型）
 WARMUP_ENABLED = os.environ.get("COSYVOICE_BRIDGE_WARMUP", "1") != "0"
+
+
+def _env_positive_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as cause:
+        raise ValueError(f"{name} 必须是正整数，收到 {raw!r}") from cause
+    if value <= 0:
+        raise ValueError(f"{name} 必须是正整数，收到 {raw!r}")
+    return value
+
+
+#: 流式块长（语音 token；25 token = 1 s @25Hz）：首块 / 上限，缺省恒定 2 s（50/50）。
+#: 上游缺省首块 25、每块翻倍到 100（含提示音补齐：1.36 s → 2 s → 4 s → 4 s）——
+#: 4 s 的块要 2.0–2.6 s 才产出，边到边播必欠载（实测长文本需 0.31–0.60 s 起播
+#: 提前量）。恒定 2 s 块（真机 6 轮实测，docs/evidence/voice-upgrade-2026-12/）：
+#: 每块 1.1–1.6 s 产出、全程领先播放期限（不断续所需提前量 0）；首块 2.36 s 到达
+#: 即可起播（≈1.9 s）；总生成时间与翻倍方案持平（12 s 音频 8.1 s vs 7.7–9.3 s，
+#: 38 s 音频 RTF 0.70）；块边界样本跳变 ≤ 块内斜率 99.9 分位的 0.22 倍（无爆音）。
+#: 只在加载后写进本进程引擎句柄（见 _apply_stream_hop），不改第三方文件。
+STREAM_HOP_TOKENS = _env_positive_int("COSYVOICE_BRIDGE_STREAM_HOP_TOKENS", 50)
+STREAM_MAX_HOP_TOKENS = _env_positive_int("COSYVOICE_BRIDGE_STREAM_MAX_HOP_TOKENS", 50)
+if STREAM_MAX_HOP_TOKENS < STREAM_HOP_TOKENS:
+    raise ValueError("COSYVOICE_BRIDGE_STREAM_MAX_HOP_TOKENS 不得小于 COSYVOICE_BRIDGE_STREAM_HOP_TOKENS")
 
 # ---- wetext 离线缓存与零网络复用（M14-03 Round 2）----
 # CosyVoice 固定 commit 的 frontend 以 wetext.Normalizer()（无路径参数）构造
@@ -295,10 +322,7 @@ class _Engine:
             )
 
             self.model = AutoModel(model_dir=str(self._model_dir))
-            # 流式块长设计值：此刻引擎尚未推理，token_hop_len 仍是构造时的 25（见 _reset_stream_hop）
-            self._token_hop_len_design = getattr(
-                getattr(self.model, "model", None), "token_hop_len", None,
-            )
+            self._apply_stream_hop(getattr(self.model, "model", None))
             self.phase = "ready"
             print("[cosyvoice-bridge] model ready", flush=True)
             # M14-03：文本正则化前端状态内省（fail-soft 只为可观测）——上游
@@ -346,6 +370,22 @@ class _Engine:
         samples = _tensor_to_samples(flat, chunk_samples=SAMPLE_CHUNK_SIZE)
         return _samples_to_wav_bytes(samples, self.model.sample_rate)
 
+    def _apply_stream_hop(self, tts_model: Any) -> None:
+        """按配置改写本进程引擎的流式块长（首块 / 上限），并记下首块作为每请求的复位值。
+
+        加载后、首次推理前调用（此刻上游属性仍是构造值）。缺省 50/50 = 恒定 2 s 块：
+        上游每产出一块做 ``min(上限, 块长 × 2)``，上限与块长相等即不再增长。上游属性
+        不存在时静默跳过，复位值保持 None（_reset_stream_hop 随之 no-op）。
+        """
+        if getattr(tts_model, "token_hop_len", None) is None:
+            return
+        tts_model.token_hop_len = STREAM_HOP_TOKENS
+        self._token_hop_len_design = STREAM_HOP_TOKENS
+        if getattr(tts_model, "token_max_hop_len", None) is not None:
+            tts_model.token_max_hop_len = STREAM_MAX_HOP_TOKENS
+        # /health 响应体形状被回归锁钉住（不加键）：实际生效的块长打在启动日志里供核对
+        print(f"[cosyvoice-bridge] stream hop tokens (first/max): {STREAM_HOP_TOKENS}/{STREAM_MAX_HOP_TOKENS}", flush=True)
+
     def _reset_stream_hop(self) -> None:
         """复位上游流式块长（独立复核 2026-12 实测定位）。
 
@@ -392,7 +432,8 @@ class _Engine:
         """zero-shot 流式合成 → 逐块产出 PCM16/mono 字节（采样率同 model.sample_rate）。
 
         上游 token 级流式（stream=True）：LLM 每攒够一个 hop 的语音 token 即经
-        flow/HiFT 产出一段音频（首块 ≈ 1.4 s，之后逐块加倍至上限 4 s）。调用方须
+        flow/HiFT 产出一段音频（缺省恒定 2 s 块，首块含提示音补齐 2.36 s；块长见
+        STREAM_HOP_TOKENS）。调用方须
         保证 phase == ready。整段 `synthesize` 路径不受影响（stream=False 不用块长）。
 
         锁语义与 `synthesize` 一致：推理锁覆盖整个流式迭代（单模型串行推理）；

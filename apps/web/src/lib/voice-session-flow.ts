@@ -69,6 +69,9 @@ export async function startVoiceSession(paperId: string): Promise<{
 export const QUESTION_READ_EVENT = "question_read";
 export const OPTIONS_READ_EVENT = "options_read";
 
+/** 朗读段：题面 / 选项（UI 据此标注「正在读什么」，不改变完成语义） */
+export type SpeakSegment = "question" | "options";
+
 /** 朗读编排（验收 3）：题面、选项分两段朗读，各段真实完成（speakPhase
  *  resolve）后才发对应读题事件；朗读失败/中断（reject）→ 对应事件
  *  不发、错误原样抛出，绝不谎报完成。当前 status 已确认完成的部分
@@ -80,15 +83,24 @@ export async function speakQuestionWithEvents(options: {
   question: VoiceResumeQuestion;
   index: number;
   total: number;
-  speakPhase: (text: string) => Promise<void>;
+  /** 第二个参数标明本段是题面还是选项（独立复核 2026-12，向后兼容：只收 text 的实现不受影响） */
+  speakPhase: (text: string, segment: SpeakSegment) => Promise<void>;
+  /** 每条命令的响应即回调（独立复核 2026-12，向后兼容：可选）：调用方据此即时对齐本地
+   *  视图。朗读失败/中断时服务端状态已经前进（start_reading 已生效），本地不同步会让
+   *  紧接着的「重试」撞上 409、再重新对齐——用户得点两次。 */
+  onSession?: (session: VoiceSession) => void;
 }): Promise<VoiceSession | null> {
   const { sessionId, question, index, total, speakPhase } = options;
   let session: VoiceSession | null = null;
   let oweQuestionRead = false;
   let oweOptionsRead = false;
+  const command = async (type: string): Promise<void> => {
+    session = (await api.voiceSessions.command(sessionId, { type })).session;
+    options.onSession?.(session);
+  };
 
   if (options.status === "SESSION_READY" || options.status === "NEXT_QUESTION") {
-    session = (await api.voiceSessions.command(sessionId, { type: "start_reading" })).session;
+    await command("start_reading");
     oweQuestionRead = true;
     oweOptionsRead = true;
   } else if (options.status === "READING_QUESTION") {
@@ -98,14 +110,10 @@ export async function speakQuestionWithEvents(options: {
     oweOptionsRead = true;
   }
 
-  await speakPhase(questionHeadText(question, index, total));
-  if (oweQuestionRead) {
-    session = (await api.voiceSessions.command(sessionId, { type: QUESTION_READ_EVENT })).session;
-  }
-  await speakPhase(optionsTailText(question));
-  if (oweOptionsRead) {
-    session = (await api.voiceSessions.command(sessionId, { type: OPTIONS_READ_EVENT })).session;
-  }
+  await speakPhase(questionHeadText(question, index, total), "question");
+  if (oweQuestionRead) await command(QUESTION_READ_EVENT);
+  await speakPhase(optionsTailText(question), "options");
+  if (oweOptionsRead) await command(OPTIONS_READ_EVENT);
   return session;
 }
 
