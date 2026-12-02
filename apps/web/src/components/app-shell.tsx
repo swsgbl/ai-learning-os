@@ -141,7 +141,7 @@ function NavLink({
       <span
         aria-hidden="true"
         className={cn(
-          "absolute inset-x-3 -bottom-px h-0.5 origin-left rounded-full transition-transform duration-200 ease-[var(--ease-out)]",
+          "absolute inset-x-3 -bottom-px h-0.5 origin-left rounded-full transition-transform duration-200 ease-[var(--ease-out)] motion-reduce:transition-none",
           active
             ? "scale-x-100 bg-accent"
             : "scale-x-0 bg-border-strong group-hover:scale-x-100 group-focus-visible:scale-x-100",

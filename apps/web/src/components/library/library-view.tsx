@@ -185,7 +185,7 @@ export function LibraryView() {
       {!error && !papers && (
         <div className="grid gap-3 sm:grid-cols-2" aria-label="正在加载试卷">
           {[0, 1, 2, 3].map((index) => (
-            <div key={index} className="h-44 animate-pulse rounded-xl bg-surface-2/70" />
+            <div key={index} className="h-44 animate-pulse rounded-xl bg-surface-2/70 motion-reduce:animate-none" />
           ))}
         </div>
       )}

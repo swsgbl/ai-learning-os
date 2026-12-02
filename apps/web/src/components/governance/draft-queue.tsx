@@ -298,7 +298,7 @@ export function DraftQueue<T>({ config }: { config: DraftKindConfig<T> }) {
                   </div>
                   <ChevronDown
                     className={cn(
-                      "mt-1 size-4 shrink-0 text-muted transition-transform",
+                      "mt-1 size-4 shrink-0 text-muted transition-transform motion-reduce:transition-none",
                       open && "rotate-180",
                     )}
                   />
