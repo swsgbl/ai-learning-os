@@ -1,3 +1,20 @@
+## Android —— 构建脚本迁到 compilerOptions DSL：Kotlin 2.4 起旧写法直接报错
+
+- **发现**：Dependabot 的 Kotlin 升级（#493，2.0.21 → 2.4.21）的 CI 是红的，原因不在 Kotlin 本身，而在
+  `app/build.gradle.kts` 还在用 `kotlinOptions { jvmTarget = "17"; freeCompilerArgs += … }`——Kotlin 2.4 的
+  Gradle 插件把它当错误（`Using 'jvmTarget: String' is an error. Please migrate to the compilerOptions DSL`）。
+- **改动**：换成 `kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17); freeCompilerArgs.add(…) } }`，
+  2.0.21 与 2.4 都能用。只动构建脚本，不动源码。
+- **验证（Kotlin 2.0.21，与 CI 相同的三条命令）**：单测 422 / 0 失败；lint 0 错误（23 条既有告警不变）；
+  debug 与单测编译出的 class 文件全部是主版本 61（Java 17）。对照实验：去掉 `-opt-in` 参数后单测编译冒出
+  111 条「needs opt-in」警告，用新写法加回去是 0 条——参数在新 DSL 里生效。真机（MGA-AL00 / Android 10）
+  装 debug 包、清数据后冷启动进首页，`FATAL EXCEPTION` = 0。
+- **本地试构建（未合入）**：在迁移后的脚本上改成 Kotlin 2.4.21——单测 422 / 0、lint 0 错误、assembleDebug
+  通过；新增两条无关痛痒的编译告警（`VoiceRepository.kt:209` 多余的 `Unit`、`StudyViewModelTest.kt:41`
+  多余的强转）和「Gradle 8.13 在 Kotlin 2.5 起不再支持，最低 8.14.4」的提醒。再叠加 #494
+  （kotlinx-serialization-json 1.12.0，它需要 Kotlin ≥ 2.4）同样全绿，APK 内容只多约 31 KB。
+  也就是说 #493、#494 现在是「可以判断要不要升」，而不是「不知道为什么红」。
+
 ## 合规 —— 修复：许可证报告把 7/20 的 API 依赖记成 UNKNOWN
 
 - **发现**：Dependabot 的 fastapi 升级（#488）被 `test_license_report` 挡下——`license_of("fastapi")` 返回
