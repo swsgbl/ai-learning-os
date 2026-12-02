@@ -5,11 +5,14 @@ exit_ticket 完成；交错队列（未达标跳过/易混淆交替）；未知�
 """
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from app.domain.practice_loop import (
     AttemptSummary,
     ConceptForInterleave,
+    InterleavePlan,
     PracticeLoopError,
     interleave_queue,
     next_step,
@@ -147,3 +150,82 @@ def test_interleave_skips_all_when_none_ready() -> None:
     plan = interleave_queue([ConceptForInterleave("c1", "unknown")])
     assert plan.order == ()
     assert plan.skipped == ("c1",)
+
+
+# ------------------------------------------------ 独立复核 2026-12（迭代 2）：变异存活者反推的边界
+
+
+def test_invalid_step_anywhere_in_history_rejected() -> None:
+    """历史序列中任一未知步骤都必须拒绝（入口校验覆盖全序列，不限最后一步）。"""
+    with pytest.raises(PracticeLoopError):
+        next_step(["bogus_step", "first_attempt"])
+
+
+def test_decision_and_attempt_defaults() -> None:
+    """默认值契约：hints_used=0、confidence=None、loop_complete=False。"""
+    attempt = AttemptSummary(correct=True)
+    assert attempt.hints_used == 0
+    assert attempt.confidence is None
+    decision = next_step([])
+    assert decision.loop_complete is False
+    assert decision.retry_after_step is None
+
+
+def test_value_objects_frozen_and_slotted() -> None:
+    """四个值对象 frozen（禁止字段赋值）且 slots（无 __dict__）——不可变审计记录。"""
+    attempt = AttemptSummary(correct=True)
+    decision = next_step([])
+    concept = ConceptForInterleave("c1", "practicing")
+    plan = InterleavePlan(order=("a",), rationale="r")
+    with pytest.raises(FrozenInstanceError):
+        attempt.correct = False
+    with pytest.raises(FrozenInstanceError):
+        decision.loop_complete = True
+    with pytest.raises(FrozenInstanceError):
+        concept.state = "mastered"
+    with pytest.raises(FrozenInstanceError):
+        plan.order = ("x",)
+    for value in (attempt, decision, concept, plan):
+        assert not hasattr(value, "__dict__")
+
+
+def test_exit_ticket_completion_rationale_names_exit_ticket() -> None:
+    """出口小测完成的 rationale 必须来自出口小测分支（而非骨架终点回退）。"""
+    decision = next_step(["exit_ticket"], AttemptSummary(correct=True))
+    assert decision.strategy == "loop_complete"
+    assert "出口小测通过" in decision.rationale
+
+
+def test_independent_practice_without_attempt_advances_not_completes() -> None:
+    """作答型步骤完成但无作答证据 → 按骨架前进（不得误判循环完成）。"""
+    decision = next_step(["independent_practice"])
+    assert decision.next_step == "exit_ticket"
+    assert decision.strategy == "advance"
+    assert decision.loop_complete is False
+
+
+def test_interleave_none_ready_rationale_states_prerequisite() -> None:
+    """无概念达标时的 rationale 必须说明「无概念达到基础掌握」。"""
+    plan = interleave_queue([ConceptForInterleave("c1", "unknown")])
+    assert "无概念达到基础掌握" in plan.rationale
+
+
+def test_interleave_ignores_confusable_id_not_in_ready_queue() -> None:
+    """易混淆 id 不在参与队列（不存在/未达标）→ 忽略该邻居，正常交错不崩溃。"""
+    plan = interleave_queue([
+        ConceptForInterleave("c1", "practicing", confusable_with=("ghost", "c_skip")),
+        ConceptForInterleave("c2", "provisional"),
+        ConceptForInterleave("c_skip", "unknown"),
+    ])
+    assert plan.order == ("c1", "c2")
+    assert plan.skipped == ("c_skip",)
+
+
+def test_interleave_moves_confusable_neighbor_behind_unrelated_concept() -> None:
+    """易混淆邻居出队后放回队尾：无关概念插到两者之间（贪心交错序 a→c→b）。"""
+    plan = interleave_queue([
+        ConceptForInterleave("a", "practicing", confusable_with=("b",)),
+        ConceptForInterleave("b", "practicing"),
+        ConceptForInterleave("c", "practicing"),
+    ])
+    assert plan.order == ("a", "c", "b")

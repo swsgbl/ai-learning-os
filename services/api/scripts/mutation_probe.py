@@ -41,7 +41,10 @@ PACKAGE_DIR = Path("services/api/app")
 TARGETS: dict[str, tuple[str, ...]] = {
     "mastery": ("services/api/tests/test_mastery_rules.py",),
     "sprint_state": ("services/api/tests/test_sprint_state.py",),
-    "review_schedule": ("services/api/tests/test_review_schedule.py",),
+    "review_schedule": (
+        "services/api/tests/test_review_schedule.py",
+        "services/api/tests/test_review_schedule_characterization.py",
+    ),
     "assessment_blueprint": ("services/api/tests/test_assessment_blueprint.py",),
     "practice_loop": ("services/api/tests/test_practice_loop.py",),
     "concept_dag": ("services/api/tests/test_concept_dag.py",),
