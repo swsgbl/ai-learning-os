@@ -30,7 +30,7 @@ jobs:
           java-version: "17"
           cache: gradle
 
-      - uses: gradle/actions/wrapper-validation@07d1f8453baaff67fb503883367f8b13e6158a54 # v6
+      - uses: gradle/actions/wrapper-validation@c0152e9a6b68fc2b5c1f256331f2e8f82b68ad62 # v6
 
       - name: Guard + decode signing inputs (fail-closed, all four)
         env:
