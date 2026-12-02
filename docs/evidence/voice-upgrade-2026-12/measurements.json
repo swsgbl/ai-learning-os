@@ -1,0 +1,68 @@
+{
+  "schema": "aios-voice-upgrade-evidence/1",
+  "date": "2026-12-02",
+  "machine": {
+    "gpu": "NVIDIA GeForce RTX 5070 Ti 16303 MiB (driver 621.40)",
+    "ram_gb": 95,
+    "logical_cpus": 24,
+    "wsl_version": "3.0.5.0",
+    "wsl_kernel": "6.18.58.1",
+    "torch_cosyvoice_venv": "2.11.0+cu128",
+    "torch_funasr_venv": "2.14.0+cpu"
+  },
+  "model": "Fun-CosyVoice3-0.5B-2512 (CosyVoice @074ca6d)",
+  "baseline_whole_wav_production_bridge_8011_ms": {
+    "short_30chars": {"latency_median": 3431, "audio_s": 6.40, "rtf": 0.54},
+    "medium_65chars": {"latency_median": 7368, "audio_s": 16.12, "rtf": 0.46},
+    "long_92chars": {"latency_median": 9345, "audio_s": 16.08, "rtf": 0.58}
+  },
+  "baseline_asr_sensevoice_cpu_8010_ms": {
+    "short_5.6s_audio": {"latency_median": 1185, "rtf": 0.21},
+    "medium_13.0s_audio": {"latency_median": 2815, "rtf": 0.22},
+    "long_17.9s_audio": {"latency_median": 3315, "rtf": 0.18}
+  },
+  "streaming_v1_no_hop_reset_no_prompt_cache_ms": {
+    "short": {"first_byte": 2180, "total": 4482},
+    "medium": {"first_byte": 3461, "total": 8743},
+    "long": {"first_byte": 3231, "total": 10969}
+  },
+  "component_profile_fp32_warm": {
+    "text_normalize_ms": 0,
+    "prompt_frontend_ms": [418, 638],
+    "llm_tokens_per_s": [42, 46],
+    "llm_30_tokens_ms": [929, 1071],
+    "token_hop_len_after_warmup": 100,
+    "token_hop_len_design": 25,
+    "first_chunk_short": {"ms": 3157, "audio_s": 4.36},
+    "tf32_matmul_gain": "none (within noise)"
+  },
+  "ablation_first_chunk_ms": {
+    "A_as_is_hop_stuck_100_prompt_recomputed": {"short": 3370, "medium": 2886},
+    "B_reset_hop_25_per_request": {"short": 1883, "medium": 1769},
+    "C_reset_hop_plus_cached_prompt_features": {"short": 1446, "medium": 1645},
+    "D_C_plus_tf32": {"short": 1868, "medium": 1426}
+  },
+  "final_http_e2e_bridge_18011_ms": {
+    "short": {"whole_wav": 3377, "stream_first_byte": 1649, "stream_total": 4405},
+    "medium": {"whole_wav": 7482, "stream_first_byte": 1476, "stream_total": 8720},
+    "long": {"whole_wav": 9685, "stream_first_byte": 1343, "stream_total": 10398}
+  },
+  "warmup": {"cold_first_launch_ms": 25594, "relaunch_page_cache_ms": 10065, "first_chunk_audio_s": 0.92},
+  "wsl_instance_idle_root_cause": {
+    "setting": "general.instanceIdleTimeout",
+    "default_ms": 15000,
+    "source": "microsoft/WSL src/windows/common/WslCoreConfig.h",
+    "controlled_test_no_keepalive": "Ubuntu Stopped within 50 s of launch",
+    "controlled_test_with_keepalive": "Ubuntu Running after 75 s; services finished loading; health 200",
+    "service_load_time_s": 336
+  },
+  "network_facts": {
+    "public_egress": {"city": "Shenzhen", "region": "Guangdong", "country": "CN", "org": "AS9808 China Mobile"},
+    "router_wan_ip": "private (192.168.x.x) -> double NAT",
+    "public_ipv4": "223.73.x.x (dynamic)",
+    "global_ipv6": "none on host; no IPv6 route (only Tailscale ULA)",
+    "default_routes": ["WLAN 192.168.5.1 metric 0 (used for internet, source 192.168.5.4)", "Ethernet 192.168.1.1 metric 0"],
+    "tailscale": "installed"
+  },
+  "method": "stdlib urllib timing inside WSL against 127.0.0.1 endpoints; medians of 4 runs after one warm-up request; temp bridge on 18011 for upgraded code, production 8011 for baseline"
+}

@@ -621,3 +621,29 @@ monitoring_pipeline / sidecar / 控制器 / 既有 VBS 与任务）：
   restart 重拉；当前本机 8010/8011 两个实例为 M14-02 轮手工前台启动，处于
   unmanaged 状态，本工具对其只读探测（status 如实显示 unmanaged-running），
   stop/restart 会拒绝触碰——接管需先在原终端手动停一次再 start。
+
+## 流式 TTS 与 WSL 实例保活（独立复核 2026-12）
+
+决策与实测：`docs/ADR-002-voice-stack-upgrade.md`、`docs/ADR-003-home-broadband-deployment.md`、
+`docs/evidence/voice-upgrade-2026-12/README.md`。
+
+- **流式合成**：bridge 新增 `POST /v1/audio/speech/stream`——请求体同 `/v1/audio/speech`，
+  响应体是逐块的裸 PCM16/mono 字节（无 WAV 头），线格式在响应头 `X-Audio-Format` /
+  `X-Sample-Rate` / `X-Channels`。整段 WAV 端点契约不变。首块到达即可开始播放：
+  实测首字节 1.3–1.65 s（整段 3.4–9.7 s）。主 API 侧对应
+  `POST /api/v1/voice/synthesize/stream`。
+- **预热**：模型加载完成后在加载线程里先跑一遍流式合成（缺省开；
+  `COSYVOICE_BRIDGE_WARMUP=0` 关闭），首轮 25 s 的内核编译不再落在第一个用户请求上。
+  `/health` 200 仍是「可立即服务」。
+- **WSL 实例保活**：WSL 2.5+ 默认 15 s 无附着进程即关停实例（`general.instanceIdleTimeout`），
+  只跑 systemd 服务的 Ubuntu 会被判空闲——两个引擎服务加载要 5 分钟以上，永远加载不完。
+  根因配置写 `.wslconfig`（需 WSL 重启生效）；兜底是常驻附着进程：
+
+```bash
+# 仓库根（Windows 侧）
+python tools/voice/wsl_keepalive.py status          # 0=健康 / 1=未保护
+python tools/voice/wsl_keepalive.py start           # 幂等：已有附着进程则零 spawn
+# 计划任务（登录时 + 每 5 分钟幂等 ensure；Install/Uninstall 需精确确认短语）
+pwsh -File tools/voice/register_wsl_keepalive_task.ps1                                   # Check（只读）
+pwsh -File tools/voice/register_wsl_keepalive_task.ps1 -Mode Install -Confirm "EXECUTE WSL KEEPALIVE SCHEDULER CHANGE"
+```
