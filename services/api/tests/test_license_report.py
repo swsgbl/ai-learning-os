@@ -1,7 +1,8 @@
 """M7-04 License report: four-section license report tests.
 
 - dependencies: requirements parsing + real environment license metadata
-  (uninstalled/missing metadata -> UNKNOWN honestly);
+  (uninstalled/missing metadata -> UNKNOWN honestly; PEP 639 License-Expression
+  read first, as the license of every declared package must be known);
 - web: package.json declared + node_modules measured (honest when absent);
 - models: Settings slot provenance (not_configured honestly);
 - content sources / derived objects: source license_state, resource license
@@ -12,12 +13,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
 from app.ops.license_report import (
     UNKNOWN,
+    _is_spdx_expression,
     build_license_report,
     collect_api_dependencies,
     collect_model_slots,
@@ -27,6 +30,19 @@ from app.ops.license_report import (
 )
 
 SQLITE_URL = "sqlite+aiosqlite:///:memory:"
+
+_REAL_REQUIREMENTS = Path(__file__).resolve().parents[1] / "requirements.txt"
+
+
+def _write_dist_info(folder: Path, name: str, version: str, fields: dict[str, object]) -> None:
+    """在 folder 下放一个只有 METADATA 的裸 dist-info 目录（真实 wheel 的元数据就是这个格式）。"""
+    lines = ["Metadata-Version: 2.4", f"Name: {name}", f"Version: {version}"]
+    for key, value in fields.items():
+        values = value if isinstance(value, list) else [value]
+        lines.extend(f"{key}: {item}" for item in values)
+    info = folder / f"{name.replace('-', '_')}-{version}.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def test_parse_requirements_strips_noise() -> None:
@@ -48,6 +64,66 @@ def test_license_of_real_and_missing_package() -> None:
     assert license_of("not-a-real-package-xyz") == (None, None)
 
 
+@pytest.mark.parametrize("expression", [
+    "MIT", "Apache-2.0", "Apache-2.0 OR BSD-3-Clause",
+    "GPL-3.0-only WITH GCC-exception-3.1",
+    "(MIT OR Apache-2.0) AND ISC", "((MIT))", "LicenseRef-Something",
+    "MIT AND (Apache-2.0 OR LicenseRef-Proprietary WITH Vendor-exception-1.0)",
+    "mit or apache-2.0",  # PEP 639：运算符读的时候不分大小写
+])
+def test_is_spdx_expression_accepts_valid_expressions(expression: str) -> None:
+    assert _is_spdx_expression(expression)
+
+
+@pytest.mark.parametrize("text", [
+    "", "   ", "MIT OR", "AND MIT", "MIT MIT", "(MIT", "MIT)", "MIT AND (Apache-2.0",
+    ")", "MIT WITH", "MIT (Apache-2.0)",
+    # 自由文本：没有运算符的并列词、说明性文字都不是表达式
+    "see LICENSE file", "Dual licensed", "Proprietary. All rights reserved.",
+    "MIT License (see LICENSE.txt)", "MIT/", "MIT\nOR", "MIT ✔",
+    # 非法字符出现在该放标识符的位置（开头 / 运算符之后 / 括号里）
+    "?", "MIT OR ©", "Apache-2.0 AND (℗)", "©",
+])
+def test_is_spdx_expression_rejects_free_text_and_broken_syntax(text: str) -> None:
+    assert not _is_spdx_expression(text)
+
+
+def test_license_of_reads_pep639_expression_without_legacy_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """pydantic / sqlalchemy / asyncpg / alembic / livekit / pyjwt 的 wheel 就是这种元数据：
+    只有 License-Expression，没有 License 字段也没有 License 分类器。"""
+    _write_dist_info(tmp_path, "pep639-demo", "1.0", {"License-Expression": "MIT OR Apache-2.0"})
+    monkeypatch.syspath_prepend(str(tmp_path))
+    assert license_of("pep639-demo") == ("1.0", "MIT OR Apache-2.0")
+
+
+def test_license_expression_wins_over_legacy_fields_and_unfolds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _write_dist_info(tmp_path, "expr-first", "2.0", {
+        "License-Expression": "GPL-3.0-only WITH\n  GCC-exception-3.1",
+        "License": "GPL, see LICENSE file",
+        "Classifier": ["License :: OSI Approved :: GNU General Public License v3 (GPLv3)"],
+    })
+    monkeypatch.syspath_prepend(str(tmp_path))
+    # 邮件头折行（续行以空白开头）要还原成单行表达式
+    assert license_of("expr-first") == ("2.0", "GPL-3.0-only WITH GCC-exception-3.1")
+
+
+@pytest.mark.parametrize("legacy, expected", [
+    ({"Classifier": ["License :: OSI Approved :: MIT License"]}, "MIT License"),
+    ({"License": "Something custom"}, "Something custom"),
+    ({}, UNKNOWN),
+])
+def test_invalid_license_expression_falls_back_to_legacy_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: dict[str, object], expected: str,
+) -> None:
+    _write_dist_info(tmp_path, "expr-bad", "3.0", {"License-Expression": "see the LICENSE file", **legacy})
+    monkeypatch.syspath_prepend(str(tmp_path))
+    assert license_of("expr-bad") == ("3.0", expected)
+
+
 def test_collect_api_dependencies_real_requirements() -> None:
     requirements = Path(__file__).resolve().parents[1] / "requirements.txt"
     deps = collect_api_dependencies(requirements.read_text(encoding="utf-8"))
@@ -57,9 +133,18 @@ def test_collect_api_dependencies_real_requirements() -> None:
     assert fastapi["version"] is not None
     assert fastapi["license"] != UNKNOWN
     # structure complete for every declared package; packages whose wheel metadata
-    # carries no License field/classifier are honestly UNKNOWN
+    # carries no license at all are honestly UNKNOWN
     assert all(set(d) == {"name", "version", "license", "installed"} for d in deps)
     assert all(d["installed"] is True for d in deps)
+
+
+def test_collect_api_dependencies_real_requirements_licenses_all_known() -> None:
+    """声明的依赖，许可证必须全部读得到。M7-04 上线起 pydantic 等包就因为工具只读
+    License 字段/分类器而被记成 UNKNOWN（2026-12 生产 7/20）；再有包的许可证读不到，
+    要在这里显式决定是修工具还是登记例外，而不是让清单悄悄少报。"""
+    deps = collect_api_dependencies(_REAL_REQUIREMENTS.read_text(encoding="utf-8"))
+    unknown = [d["name"] for d in deps if d["license"] == UNKNOWN]
+    assert unknown == [], f"许可证未知的依赖: {unknown}"
 
 
 def test_collect_web_dependencies(tmp_path: Path) -> None:
