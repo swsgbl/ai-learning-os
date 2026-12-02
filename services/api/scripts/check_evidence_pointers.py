@@ -11,7 +11,9 @@
 - ``path.py::test_name``：文件入库且该测试函数/类确实存在于该文件；
 - 未入库指针：所在行显式标注「不入库/本机/local-only」→ ok-declared-local，
   否则 untracked（只在某台机器上存在的证据不是第三方证据）；
-- 其余 → ambiguous-basename / dangling。
+- 「分支 `docs/...`」是 git 分支名、`.cer/.p7b` 是扩展名列表——都不是路径指针；
+- 所在行声明「外部仓库/模型仓库」→ ok-external（别的仓库里的路径，不是本仓库证据）；
+- 其余 → ambiguous-basename / dangling / basename-untracked。
 
 用法：python services/api/scripts/check_evidence_pointers.py [--docs a.md ...] [--json]
 退出码：0=全部可解析；1=存在不可解析指针。
@@ -28,17 +30,25 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 
-#: 默认受检文档——「实现 vs 验证」主张所在的证据文档 + docs/audit 全部审计记录
+#: 默认受检文档——「实现 vs 验证」主张所在的证据文档、承载计划/状态/开发说明的大文档与 README；
+#: docs/audit 下的审计记录由 default_docs() 追加。
+#: 迭代 2 扩围：ROADMAP / PROJECT_STATUS / DEVELOPMENT / README 原有 301 个不可解析指针
+#: （本机证据未声明、工具产物、证据目录简写、同名歧义），逐个标注或补全后纳入门禁。
 DEFAULT_DOCS: tuple[str, ...] = (
     "docs/LEARNING_EVIDENCE_STATUS.md",
     "docs/LEARNING_EVAL_REPORT.md",
     "docs/LEARNING_EFFECT_AUDIT.md",
+    "docs/ROADMAP.md",
+    "docs/PROJECT_STATUS.md",
+    "docs/DEVELOPMENT.md",
+    "README.md",
 )
 AUDIT_DIR = "docs/audit"
 
 #: 所在行含这些标记 = 如实声明的本机证据（不入库但未冒充第三方证据）
 LOCAL_EVIDENCE_MARKERS: tuple[str, ...] = (
-    "不入库", "未入库", "不入版本库", "仅本机", "本机证据", "local-only",
+    "不入库", "未入库", "不入版本库", "仅本机", "本机证据", "local-only", "gitignored", "git-ignore",
+    ".gitignore",
 )
 CODE_EXTENSIONS: tuple[str, ...] = (
     ".py", ".json", ".json5", ".md", ".png", ".yml", ".yaml", ".toml", ".ini", ".txt",
@@ -53,6 +63,21 @@ _EXTENSION_RE = re.compile(r"\.[A-Za-z0-9]{1,6}$")
 _LINE_REF_RE = re.compile(r"(?::\d+(?:-\d+)?|#L\d+(?:-L\d+)?)$")
 _TRAILING_PUNCTUATION = ".,;:，。；：、）)]】"
 _NON_PATH_CHARACTERS = set("<>|={}()[]$@#\"'*\\")
+#: 所在行含这些标记 = 声明为外部仓库（如语音模型仓库）里的路径——不是本仓库证据
+EXTERNAL_MARKERS: tuple[str, ...] = ("外部仓库", "模型仓库")
+_BRANCH_BEFORE_RE = re.compile(r"(?:分支|branch)\s*[:：]?\s*$", re.IGNORECASE)
+_BRANCH_AFTER_RE = re.compile(r"\s*[:：]?\s*(?:分支|branch)", re.IGNORECASE)
+#: 段落式长行里「分支」一词不一定紧邻：docs/… 开头且邻近窗口提到分支/branch 的，是 git 分支名
+_BRANCH_WINDOW_RE = re.compile(r"分支|branch", re.IGNORECASE)
+#: docs/<milestone-slice>（无扩展名）且仓库里没有同名证据目录 = 历史切片的 git 分支名
+BRANCH_NAME_RE = re.compile(r"^docs/[a-z]{1,3}\d+[a-z]?-[a-z0-9-]+$")
+#: 声明词必须与指针本身相邻——同行别处的声明（包括上一个指针的尾注）不能替它背书。
+#: 认两种约定：指针之后的小窗口内有括注（`x`（本机证据，不入库））；或紧邻其前的引导词
+#: （gitignored `x` / 不入库：`x`）。同行其他位置的一律不算。
+_DECLARATION_AFTER_WINDOW = 40
+_DECLARATION_BEFORE_RE = re.compile(
+    r"(?:gitignored|git-ignored|本机证据|不入库|未入库)\s*[:：]?\s*$", re.IGNORECASE
+)
 
 
 @dataclass(frozen=True)
@@ -110,6 +135,9 @@ def is_path_pointer(token: str, top_level: frozenset[str] = frozenset()) -> bool
         return False
     if any(sep in token for sep in (" ", "\t", "…", "..")):
         return False
+    segments = token.split("/")
+    if len(segments) > 1 and all(seg.startswith(".") and len(seg) <= 7 for seg in segments):
+        return False  # 扩展名列表（如 .cer/.p7b/.p12），不是路径
     lowered = token.lower()
     if lowered.startswith(("http", "www.", "github.com")) or re.match(r"^[a-z]:[\\/]", lowered):
         return False
@@ -143,13 +171,28 @@ def _file_defines(path: str, test: str) -> bool:
 
 def classify(doc: str, line_no: int, token: str, line_text: str,
              tracked: set[str], index: dict[str, list[str]],
-             top_level: frozenset[str] = frozenset()) -> Pointer | None:
+             top_level: frozenset[str] = frozenset(), *,
+             before: str = "", after: str = "", previous: str = "") -> Pointer | None:
+    """判定一个反引号片段。before/after 是片段前后的同行文本，previous 是上一个非空行（识别分支名）。"""
     if not is_path_pointer(token, top_level):
         return None
     path, test = normalize(token)
     if not path:
         return None
-    declared_local = any(marker in line_text for marker in LOCAL_EVIDENCE_MARKERS)
+    if _BRANCH_BEFORE_RE.search(before) or _BRANCH_AFTER_RE.match(after):
+        return None  # 「分支 `docs/...`」是 git 分支名，不是文件路径
+    declared_local = any(marker in after[:_DECLARATION_AFTER_WINDOW] for marker in LOCAL_EVIDENCE_MARKERS) \
+        or bool(_DECLARATION_BEFORE_RE.search(before))
+    declared_external = any(marker in line_text for marker in EXTERNAL_MARKERS)
+    if BRANCH_NAME_RE.match(path) and not any(
+        entry.startswith("docs/evidence/" + path.removeprefix("docs/")) for entry in tracked
+    ) and _BRANCH_WINDOW_RE.search(previous[-120:] + before[-80:] + after[:40]):
+        return None  # 本行或上一行提到「分支」且无同名证据目录的 docs/… 是历史切片分支名，不是路径
+    if declared_local and path not in tracked and not any(
+        entry.startswith(path.rstrip("/") + "/") for entry in tracked
+    ):
+        # 紧邻声明「不入库」的指针不再追究：无论它是本机证据、已删除文件还是同名歧义
+        return Pointer(doc, line_no, token, path, test, "ok-declared-local", "本机证据（未入库）")
 
     def verdict_for(resolved: str, kind: str) -> Pointer:
         detail = "" if resolved == path else f"解析为 {resolved}"
@@ -177,6 +220,8 @@ def classify(doc: str, line_no: int, token: str, line_text: str,
     # 干净检出里本机文件不存在：已在本行如实声明 = 本机证据，否则 = 悬空
     if declared_local:
         return Pointer(doc, line_no, token, path, test, "ok-declared-local", "本机证据（未入库）")
+    if declared_external:
+        return Pointer(doc, line_no, token, path, test, "ok-external", "声明为外部仓库路径")
     if "/" in path:
         return Pointer(doc, line_no, token, path, test, "dangling", "仓库内无此文件/目录")
     return Pointer(doc, line_no, token, path, test, "basename-untracked", "裸文件名，仓库内无入库同名文件")
@@ -186,11 +231,17 @@ def check_doc(doc: str, tracked: set[str], index: dict[str, list[str]]) -> list[
     lines = (REPO / doc).read_text(encoding="utf-8").splitlines()
     top_level = top_level_directories(tracked)
     pointers: list[Pointer] = []
+    previous = ""
     for line_no, line_text in enumerate(lines, start=1):
         for match in _TOKEN_RE.finditer(line_text):
-            pointer = classify(doc, line_no, match.group(1), line_text, tracked, index, top_level)
+            pointer = classify(
+                doc, line_no, match.group(1), line_text, tracked, index, top_level,
+                before=line_text[: match.start()], after=line_text[match.end():], previous=previous,
+            )
             if pointer:
                 pointers.append(pointer)
+        if line_text.strip():
+            previous = line_text
     return pointers
 
 

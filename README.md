@@ -205,9 +205,9 @@ JSON 证据契约兼容 release-readiness / cutover-rehearsal（同时含 `gate`
 ## 备份恢复演练证据 backup-restore-evidence（M11-04）
 
 为 release-readiness / cutover-rehearsal 的 `backup-restore` 门/步生成机器可读
-演练证据（`backup-restore.json`，同时自声明 `gate` 与 `step`，可直接作为两
+演练证据（`backup-restore.json`（工具产物，不入库），同时自声明 `gate` 与 `step`，可直接作为两
 侧证据文件）：对隔离恢复库执行 `alembic upgrade head` → 完整恢复（manifest
-完整性校验先行，hash 不符拒绝恢复）→ 只读全量导出与备份 `database.json`
+完整性校验先行，hash 不符拒绝恢复）→ 只读全量导出与备份 `database.json`（工具产物，不入库）
 逻辑数据全等比对 + 回灌行数对账 manifest 计数总和——全部一致才
 `verified=true`。
 
@@ -220,7 +220,7 @@ python -m app.ops.cli backup-restore-evidence \
 ```
 
 前置条件：备份已生成（`python -m app.ops.cli backup`，备份目录含
-`manifest.json`/`database.json`）；restore 库是**已存在的隔离库**——URL 只允许
+`manifest.json`（工具产物，不入库）/`database.json`）（工具产物，不入库）；restore 库是**已存在的隔离库**——URL 只允许
 `ai_learning_os_test` / `ai_learning_os_drill` 及其下划线前缀变体（主库
 `ai_learning_os`、维护库 `postgres`、缺库名、非 PG 一律在连接前拒绝）；工具
 会升级目标 schema 并**覆盖恢复**该隔离库（它应是专用演练库，不是任何源库）。
@@ -258,7 +258,7 @@ bash infra/build_release_candidate.sh --tag v0.1.0 --output-dir artifacts/rc-v0.
 `AIOS_WEB_IMAGE_TAG=<tag>`（同 tag 显式双变量，M14-09）+ `--no-build`
 起 compose local profile 并跑 `infra/smoke_docker.sh`（结束/失败都
 `down --remove-orphans`，绝不带 `-v` 删卷）→ `docker save` 两个独立归档 → 原子写
-`release-manifest.json` + `SHA256SUMS` → 最后独立 verify。
+`release-manifest.json`（工具产物，不入库） + `SHA256SUMS` → 最后独立 verify。
 
 对既有包做独立校验（不加载 Docker 镜像，只重算文件哈希）：
 

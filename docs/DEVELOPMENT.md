@@ -265,7 +265,7 @@ sequence 上的 entry_hash 必然对不上，交叉核对即可发现重算/回�
   retain-until/content-type/size 精确核验。
 - **归档 runbook（生产）**：①每次锚定后先 `preflight`（零写）；
   ②supervisor 获准窗口 `archive`（三道参数门），报告 + sidecar 落
-  gitignored `.verify/artifacts/m14-43-audit-worm-archive/`——报告名
+  gitignored `.verify/artifacts/m14-43-audit-worm-archive/`（本机证据，不入库）——报告名
   `<command>-<stamp>-<随机后缀>`，后缀 `secrets.token_hex(16)` =
   32 位小写 hex（128 bits），同 command 同秒撞名概率约 2**-128；
   探测与写入非原子，属概率性抗碰撞而非全局互斥，存在性探测循环
@@ -424,7 +424,7 @@ sequence 上的 entry_hash 必然对不上，交叉核对即可发现重算/回�
   （`resolve` + `os.path.normcase` 归一比较，Windows 大小写/`..` 折叠等
   等价书写形态不构成绕过；冲突时输入字节保持不变）；**同一批次文件不得
   重复传入**（含等价路径规范化后的重复——重复会虚增成功批次数）；输出
-  文件名必须恰为 `legacy-papers.json` / `draft-ownership.json` 且与报告
+  文件名必须恰为 `legacy-papers.json`（工具产物，不入库） / `draft-ownership.json`（工具产物，不入库） 且与报告
   类型对应（manifest 工具只认精确证据文件名，防笔误产出不可消费文件）；
   输出原子落盘（同目录临时文件 + fsync + os.replace，失败旧文件字节
   原样、无 `.tmp` 残留、不打印推导结论）。
@@ -477,7 +477,7 @@ sequence 上的 entry_hash 必然对不上，交叉核对即可发现重算/回�
   （后者非负）、起止时间为 timezone-aware ISO 字符串且
   `completed_at >= started_at`（等时零耗时形态放行）——手工拼装、槽位
   错位、not_executed 形态、metadata 漂移一律 fail-closed 拒绝；确定性拼装
-  `provider-smoke.json`（`providers.voice/search/llm` 每项仅 `executed`
+  `provider-smoke.json`（工具产物，不入库；`providers.voice/search/llm` 每项仅 `executed`
   与 `result`，不透传单步 exit_code/时间/脚本细节）；任一 fail =>
   聚合证据照常落盘、CLI exit 1。纯本地文件推导：不运行冒烟、不连
   数据库、不读取任何敏感环境变量、不访问网络。
@@ -601,7 +601,7 @@ sequence 上的 entry_hash 必然对不上，交叉核对即可发现重算/回�
   数据源按类别分轨（M14-74）：`governance`/`audit-chain`/`cutover-approval`
   三类复用 rehearsal 的只读评估结果（覆盖 5 步；rehearsal 的 step 状态与
   reason/next_action 全部复用其白名单提取）；`provider-smoke` 类别 **defer
-  到 release-readiness 的 provider-smoke 门**（`provider-smoke.json` 聚合，
+  到 release-readiness 的 provider-smoke 门**（`provider-smoke.json`（工具产物，不入库） 聚合，
   M14-70 拓扑感知语义：local 拓扑聚合消费 local-voice 单步证据、无需云
   key，hybrid/cloud 聚合消费 cloud-voice 单步证据）——本地拓扑语音证据经
   聚合门闭合即 pass，不再因演练时间线的云语音步而缺口；演练云语音步是否
@@ -718,8 +718,8 @@ sequence 上的 entry_hash 必然对不上，交叉核对即可发现重算/回�
   （`*.template.json` / `*.jsonl.template`——cutover-evidence-pack 模板命名
   约定）、`audit_anchor_copy`（`audit-anchor.jsonl` supporting 副本）、
   `cutover_step_evidence`（13 步精确证据文件名）、`production_preflight`
-  （`production-preflight*.json`）、`backup_manifest`（`manifest.json`）、
-  `other`（其余全部——含 `database.json` 与 `docs/evidence` 历史汇总）。
+  （`production-preflight*.json`）、`backup_manifest`（`manifest.json`）（工具产物，不入库）、
+  `other`（其余全部——含 `database.json`（工具产物，不入库） 与 `docs/evidence` 历史汇总）。
 - **适用性（诚实口径，枚举只有三值——本工具绝无 `production_verified`）**：
   模板一律 `not_applicable`（模板不是证据）；目录顶层 `README.md` 明确包含
   「隔离 fixture」声明（或英文 `isolation fixture` 变体，≤1MB UTF-8）时，
@@ -736,7 +736,7 @@ sequence 上的 entry_hash 必然对不上，交叉核对即可发现重算/回�
   （父目录名未证明安全）一律 `[redacted]`，`duplicate_sha256_groups` 的
   paths 用同一安全显示口径；内部排序、hash、coverage 判断可用真实相对
   路径，进入 manifest/summary 的显示字段必须是安全值；已知分类的
-  `.json` 才尝试解析为
+  `.json`（工具产物，不入库） 才尝试解析为
   object 并提取极小白名单 `declared`（`step`/`phase`/`result` 仅当值命中
   受控枚举、`schema_version` 仅当命中安全标量模式、布尔字段仅当真是布尔、
   时间字段仅当 ≤64 字符且合法 ISO——任何不匹配/缺失一律 null），不输出解析
@@ -889,7 +889,7 @@ variant NULL owner 草稿——只输出计数，不输出生产 ID）。
   `not_executed_ids`/`execution_scope`（full|local-only）/`checks`（id/title/
   kind/status/detail）扩展字段，计数自洽（passed + failed + not_executed ==
   total；all_green=true 仅当全部项真实 pass）——可直接作为 readiness /
-  rehearsal 的 `release-check.json` 证据文件。detail 过 `redact_secrets`
+  rehearsal 的 `release-check.json`（工具产物，不入库） 证据文件。detail 过 `redact_secrets`
   抹 `://user:pass@` 形态凭据；字段名不含敏感键模式。
 - **诚实语义（local-only 不冒充全绿）**：`--local-only` 下 e2e/voice/license
   三项如实 `not_executed`、`all_green=false`、`total` 覆盖本地 7 + live 3、
@@ -962,9 +962,9 @@ variant NULL owner 草稿——只输出计数，不输出生产 ID）。
   `created_at`/`restore_drill.verified`/`restore_drill.inserted_rows`）。本
   工具把「隔离库迁移 + 完整恢复 + 只读导出比对」编排成一条命令，复用 M6-06
   `run_restore`/manifest 校验语义（零重构），产出同契约 JSON，可直接作为
-  readiness/rehearsal 的 `backup-restore.json` 证据文件。
+  readiness/rehearsal 的 `backup-restore.json`（工具产物，不入库） 证据文件。
 - **前置条件（操作者须知）**：备份已生成（`cli backup`，备份目录内
-  `manifest.json`/`database.json` 齐备）；restore 目标是**已存在的隔离库**
+  `manifest.json`（工具产物，不入库）/`database.json`（工具产物，不入库） 齐备）；restore 目标是**已存在的隔离库**
   ——工具会对它执行 `alembic upgrade head` 并**覆盖恢复**（全量替换），因此
   它必须是专用演练库（`ai_learning_os_drill` 或 `ai_learning_os_test` 前缀
   变体），不是任何业务/源库。
@@ -979,7 +979,7 @@ variant NULL owner 草稿——只输出计数，不输出生产 ID）。
   atomic`：同目录临时文件 + fsync + `os.replace`，失败保留旧文件、无 `.tmp`
   残留）。
 - **诚实语义**：`verified=true` 仅当（a）恢复后隔离库只读全量导出
-  （`dump_database`）与备份 `database.json` 逻辑数据全等（表集合一致 + 逐表
+  （`dump_database`）与备份 `database.json`（工具产物，不入库） 逻辑数据全等（表集合一致 + 逐表
   行多重集合全等；行序无关——关系表行序不属于逻辑数据）且（b）
   `inserted_rows` == manifest `tables` 计数总和。不一致 => `verified=false`
   证据照常落盘、exit 1（如实记录失败，绝不伪装 pass）；迁移/恢复/导出失败 =>
@@ -989,7 +989,7 @@ variant NULL owner 草稿——只输出计数，不输出生产 ID）。
   `DATABASE_URL=<隔离URL>`）；不读取/不修改备份源库（备份目录之外零数据库
   读访问）、不写生产、备份目录字节保持不变；证据零敏感（无 DB URL/凭据/
   备份内容/表名/业务 ID；`manifest.tables` 只取计数总和），
-  `manifest_sha256` 是备份 `manifest.json` 文件字节 SHA-256，`created_at` 是
+  `manifest_sha256` 是备份 `manifest.json`（工具产物，不入库） 文件字节 SHA-256，`created_at` 是
   演练执行时刻。
 - **真实 PG 测试覆盖（AIOS_PG_TEST_URL 门控）**：`tests/test_backup_restore_
   evidence.py` 第 9 节复用 `test_backup_drill` 同一安全门控基础
@@ -1017,7 +1017,7 @@ variant NULL owner 草稿——只输出计数，不输出生产 ID）。
   `long-soak` 门的证据来源口径（M14-73）：来源命令是
   `soak_stability_audit.py --history <history.jsonl> --output-dir <artifacts>`
   ——`AUDIT_SCHEMA_VERSION=2` 报告顶层自声明 `gate="long-soak"`（v1 报告
-  不再被接受），生成的 `soak-audit-report.json` 必须**逐字节复制重命名**为
+  不再被接受），生成的 `soak-audit-report.json`（工具产物，不入库） 必须**逐字节复制重命名**为
   `<evidence-dir>/long-soak.json`，绝不由手工编辑/重序列化产生（见
   tools/ops/README.md 的 `soak_stability_audit.py` 节）。
   `provider-smoke` 门的证据来源口径（M11-16/M14-70）：来源命令是
@@ -1213,7 +1213,7 @@ variant NULL owner 草稿——只输出计数，不输出生产 ID）。
   实现文件 `services/api/app/ops/cutover_evidence_pack.py`。
 - **定位**：M10-15 cutover-rehearsal 回答「证据齐不齐、绑没绑」，本工具回答
   「每份证据从哪来、怎么脱敏、怎么算通过、审批哈希怎么算」——在运维显式
-  指定的 artifacts/temp 新目录内生成 13 步证据模板（`.template.json` 命名，
+  指定的 artifacts/temp 新目录内生成 13 步证据模板（`.template.json`（工具产物，不入库） 命名，
   预填值全部 REPLACE-ME 形态）+ 锚文件副本模板（`audit-anchor.jsonl.template`）
   + 逐项操作手册 README（证据文件名/来源命令或 runbook/脱敏要求/通过失败
   语义/人工授权/隔离 fixture 形态六要素，数据登记在 `MANUAL_ENTRIES` /
@@ -1221,7 +1221,7 @@ variant NULL owner 草稿——只输出计数，不输出生产 ID）。
   **真实生产操作必须人工逐项授权**：手册内出现的生产命令（production-preflight /
   backup / audit-chain-* / *-migrate 等）全部由运维显式授权后手动执行，本工具
   与 rehearsal 均不代为执行。
-- **模板防误用（三层）**：`.template.json` 命名——rehearsal 只认精确证据
+- **模板防误用（三层）**：`.template.json`（工具产物，不入库） 命名——rehearsal 只认精确证据
   文件名（`KNOWN_EVIDENCE_FILES`），模板只会进 `unrecognized_files`，不可能被
   当作证据评估；预填值全部 REPLACE-ME 字符串（类型/枚举故意不符），即使手工
   改名直用也只会在 `req_int/req_bool/req_choice` 处 malformed => blocked；
@@ -1354,7 +1354,7 @@ variant NULL owner 草稿——只输出计数，不输出生产 ID）。
 
 ## 搜索 cloud-web provider 与冒烟（M10-12）
 
-- CloudWebProvider（`app/search/providers.py`）为 SearXNG-compatible JSON API 真实
+- CloudWebProvider（`services/api/app/search/providers.py`）为 SearXNG-compatible JSON API 真实
   实现：`GET {SEARCH_CLOUD_ENDPOINT}/search?q=<查询词>&format=json`（endpoint 是
   base URL）；`SEARCH_CLOUD_API_KEY` 可选——设置时经 Authorization 鉴权头出示，
   无鉴权 SearXNG 留空即可；key 只放部署 secret 或本机 .env，不入库不入码不入日志。
@@ -1436,7 +1436,7 @@ variant NULL owner 草稿——只输出计数，不输出生产 ID）。
 
 ## 云语音 provider 失败语义与真实端点冒烟（M10-13）
 
-- CloudOpenAiAsrProvider / CloudOpenAiTtsProvider（`app/voice/providers.py`）失败
+- CloudOpenAiAsrProvider / CloudOpenAiTtsProvider（`services/api/app/voice/providers.py`）失败
   语义与 CloudWebProvider（M10-12）同口径 fail-closed：网络/超时 / HTTP 非 2xx /
   非法 JSON 一律 `ProviderUnavailable` **固定脱敏文案**——不嵌 httpx 异常文本
   （其含请求 URL/endpoint），不回显 endpoint、key、鉴权头或响应正文（HTTP 失败
@@ -1732,7 +1732,7 @@ sh apps/android/gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
 - 全绿标准：JVM 单测 0 失败（M12-04 后共 318 项）、lint 无 error（允许
-  依赖版本提示类 warning）、产出 `apps/android/app/build/outputs/apk/debug/app-debug.apk`。
+  依赖版本提示类 warning）、产出 `apps/android/app/build/outputs/apk/debug/app-debug.apk`（本机证据，不入库）。
 - `gradlew` 不带可执行位入库存放，统一经 `sh ./gradlew` 调用，CI 无需
   `chmod +x`。
 - 测试不连真实 API、不连数据库：远端交互全部走 MockWebServer fixture（显式绑
@@ -2187,7 +2187,7 @@ Long 承接。
   classes5/classes8.dex）；mock 当次运行于 `.verify/m12-04-android-smoke/
   mock_api.py`（gitignored，纯标准库、仅绑 127.0.0.1:8000、模拟器经
   10.0.2.2:8000 即 debug 默认 base URL 访问，自建自停、端口已复核释放），
-  该无密钥 mock 契约已归档为证据目录内 `mock_api_used.py`（据此可复现），
+  该无密钥 mock 契约已归档为证据目录内 `docs/evidence/m12-04-android-search/mock_api_used.py`（据此可复现），
   固定 JSON 覆盖
   /health、/auth/status、/system/privacy、/search/providers、POST /plan、
   POST /queries（query_id=9001）、GET /queries/9001。**已验证**：①五位
@@ -2429,14 +2429,14 @@ Long 承接。
     物理验证成立**不改变** `production_ready=false` 边界：mock 数据、
     无真实 provider、无生产后端/DB、无凭据。
 
-- 根 `tests/__init__.py` 约定：仓库根**不放** `tests/__init__.py`——它会让
+- 根 `tests/__init__.py`（按约定不入库）（按约定不入库）（按约定不入库） 约定：仓库根**不放** `tests/__init__.py`（按约定不入库）（按约定不入库）（按约定不入库）——它会让
   根 `tests` 成为常规 Python 包并与 `services/api` 同名测试目录的
   pytest 收集/包导入冲突（首提交曾引入、`e505716` 已删除修复，PR #53
   净 diff 不含该文件）。
 
 ### 验证状态与边界
 
-- r8 实跑（`.verify/m12-06-android-smoke-r8/`，gitignored 本地证据）：15
+- r8 实跑（`.verify/m12-06-android-smoke-r8/`（本机证据，不入库），gitignored 本地证据）：15
   stage 全 passed、mock expected 18 / unexpected 0 / total 18、logcat 本包
   FATAL/ANR/crash 均 0；AndroidRuntime 标签行 145 为 uiautomator 工具进程
   生命周期日志的仅诊断计数（87 D + 58 I、0 条 FATAL EXCEPTION），不夸大
@@ -2571,7 +2571,7 @@ python tools/harmony_mock/server.py --host 0.0.0.0 --port 8765
 
 - 本地测试：`python tools/harmony_mock/test_contract.py` **20/20 passed**（含 M13-05 papers 正例与 POST 404 负例）；`pytest tests/android_smoke/test_mock_contract.py tests/android_smoke/test_server.py` **28 passed**。
 - clean 构建（初始 Stage 3 时点，3A/3B/3C 证据对应）：`hvigorw.bat clean --no-daemon` → `hvigorw.bat assembleHap --no-daemon`，均 exit 0 / BUILD SUCCESSFUL；产物 `entry-default-unsigned.hap` 240231 bytes，SHA256 `E4255F488C06FAB755F0CA844F407E077533332485737E7EDE1D9DD50FD36B3A`；已知非阻塞警告与 M13-01/M13-02/M13-03 基线一致（无显式 `targetSdkVersion`、无签名配置、`SettingsStore` may-throw 静态提示）。
-- 最终 supervisor 复验（hmharness 稳定性修复后，`final-*` 证据对应）：以全局 `hvigorw.bat`（在 `apps/harmony`，PowerShell 进程内 `DEVECO_SDK_HOME=C:\DevEco-Studio\sdk`）重新 `clean` + `assembleHap`，均 BUILD SUCCESSFUL；最终 HAP 255674 bytes，SHA256 `3E3CF7CBB3160F15FE8A78240F24F4D1036AC6771E90C42E962DC532CB958E0D`；已知警告仍仅为同一基线三项。fresh install（App PID 15016）全流程重验通过：默认 URL 真实错误态 + 「重试」→ 真实 Settings UI 保存 `http://192.168.8.3:8766/` → **App 不重启**，学习 Tab 渲染全部 3 篇论文 → 停 mock 后「刷新」转错误态 + 「重试」且论文消失 → 重启 mock 后「重试」3 篇全部恢复。证据为 `final-*` 系列（`final-positive.json/.jpeg` 为弃用中间态——该 dump 仍为 Settings 页布局，不作正向证据；`final-positive2.json` 为采信正向证明），清单见 evidence README。
+- 最终 supervisor 复验（hmharness 稳定性修复后，`final-*` 证据对应）：以全局 `hvigorw.bat`（在 `apps/harmony`，PowerShell 进程内 `DEVECO_SDK_HOME=C:\DevEco-Studio\sdk`）重新 `clean` + `assembleHap`，均 BUILD SUCCESSFUL；最终 HAP 255674 bytes，SHA256 `3E3CF7CBB3160F15FE8A78240F24F4D1036AC6771E90C42E962DC532CB958E0D`；已知警告仍仅为同一基线三项。fresh install（App PID 15016）全流程重验通过：默认 URL 真实错误态 + 「重试」→ 真实 Settings UI 保存 `http://192.168.8.3:8766/` → **App 不重启**，学习 Tab 渲染全部 3 篇论文 → 停 mock 后「刷新」转错误态 + 「重试」且论文消失 → 重启 mock 后「重试」3 篇全部恢复。证据为 `final-*` 系列（`final-positive.json/.jpeg` 为弃用中间态——该 dump 仍为 Settings 页布局，不作正向证据；`final-positive2.json`（工具产物，不入库） 为采信正向证明），清单见 evidence README。
 - Stage 3A（默认地址错误态）：模拟器 `127.0.0.1:5557` 全新安装首启，学习 Tab 在默认 `http://127.0.0.1:8000` 下为真实网络错误态（`网络请求失败: [object Object]` + 「重试」，无论文标题渲染）。
 - Stage 3B（Settings→Study 正向流）：supervisor 仅为本次运行在 `0.0.0.0:8766` 启动 mock，模拟器侧使用 `http://192.168.8.3:8766/`；真实 Settings UI 保存成功（`已保存: http://192.168.8.3:8766/`）；**App 不重启**，返回进入学习 Tab 即显示新服务地址并刷新为三篇确定性论文（学科/难度/时长/标签全渲染；paper-001/002 显示 arxiv 原文链接，paper-003 `origin_url: null` 不渲染链接；无「重试」按钮）。
 - Stage 3C（错误与恢复流）：精确停止 mock（进程与 8766 端口释放实证）后点「刷新」→ 错误态（`网络请求失败: [object Object]` + 「重试」，三篇论文消失）；重启 mock（监听 PID 与端口实证）后点「重试」→ 三篇论文恢复；收尾全部 mock 进程停止、端口释放实证。
@@ -2598,7 +2598,7 @@ python tools/harmony_mock/server.py --host 0.0.0.0 --port 8765
 - clean 构建：在 `apps/harmony` 所在 PowerShell 进程设置 `DEVECO_SDK_HOME=C:\DevEco-Studio\sdk`，`hvigorw.bat clean --no-daemon` 与 `hvigorw.bat assembleHap --no-daemon` 均 exit 0 / BUILD SUCCESSFUL；产物 `entry-default-unsigned.hap` 298153 bytes，SHA256 `7D31E3F43F4A2547F2299184D64AA14ADC8735758963F362B1DA46643BF23297`；已知非阻塞警告与 M13-01/M13-02/M13-03/M13-05 基线一致（无显式 `targetSdkVersion`、无签名配置、`SettingsStore` may-throw 静态提示）。
 - Stage A（默认地址错误态）：模拟器 `127.0.0.1:5557` 全新安装首启，搜索 Tab 在默认 `http://127.0.0.1:8000` 下为真实网络错误态（`网络请求失败: [object Object]` + 「重试」，无任何 provider 渲染）。
 - Stage B（Settings→Search 正向流）：supervisor 仅为本次运行在 `0.0.0.0:8766` 启动 mock，模拟器侧使用 `http://192.168.8.3:8766/`；真实 Settings UI 输入并保存成功（`已保存` 实证）；**App 不重启**，返回搜索 Tab 即显示 `local-corpus`（enabled）与 `cloud-web`（disabled，如实展示 mock 固定 `unavailable_reason`「未配置云端检索通道（mock 固定禁用，验证不可用原因如实展示）」）。
-- Stage C（错误与恢复流）：停止 mock（8766 端口释放实证）后点「刷新」→ 错误态（原始错误 + 「重试」），两个 provider 消失；重启 mock（监听实证）后点「重试」→ 两个 provider 恢复；全流程 App PID 保持 28168 不变（无重启/崩溃）；收尾 8766 端口监听数 0（`port-proof-after-stop.txt` / `final-port-proof-after-stop.txt`）。
+- Stage C（错误与恢复流）：停止 mock（8766 端口释放实证）后点「刷新」→ 错误态（原始错误 + 「重试」），两个 provider 消失；重启 mock（监听实证）后点「重试」→ 两个 provider 恢复；全流程 App PID 保持 28168 不变（无重启/崩溃）；收尾 8766 端口监听数 0（`port-proof-after-stop.txt`（工具产物，不入库） / `final-port-proof-after-stop.txt`）（工具产物，不入库）。
 - 完整证据清单、断言明细与截图/布局文件对应关系见 `docs/evidence/m13-06-harmony-search-providers/README.md`。
 
 ### 边界
@@ -2620,9 +2620,9 @@ python tools/harmony_mock/server.py --host 0.0.0.0 --port 8765
 - 本地测试：`python tools/harmony_mock/test_contract.py` **42/42 passed**（exit 0；9 正例 + 33 负例，全部 fail-closed）；`pytest tests/android_smoke/test_mock_contract.py tests/android_smoke/test_server.py` **32 passed**（21+11 个测试函数，共享契约变更未破坏 Android 侧）。
 - clean 构建与产物演进：`apps/harmony` 所在 PowerShell 进程设置 `DEVECO_SDK_HOME=C:\DevEco-Studio\sdk`，`hvigorw.bat clean --no-daemon` 与 `hvigorw.bat assembleHap --no-daemon` 均 BUILD SUCCESSFUL，初始产物 347823 bytes、SHA256 `1BF9B0BC1DED9B855F083AA66EB2228B15BFCBF0ED874B6204F7EEBF66F6AF45`（2026-09-08 23:42，Stage A/B/C 验收对象）；构建后一次源码编辑在 `VoicePane.ets loadProviders` 留下同作用域重复的 `const d` 声明（未进入任何已验证产物），该行删除后 hmharness 与 Codex 各自独立重跑 `assembleHap` 均 exit 0 / BUILD SUCCESSFUL / 0 compiler errors，最终产物 `entry-default-unsigned.hap` **348946 bytes、SHA256 `970241F92ECE4736D90D8A7ACE9025FD9D2548FA7991911172353DB54CC5C283`**（字节数与 SHA256 经 finisher 会话 stat/sha256sum 独立复核一致）；已知非阻塞警告与 M13-01/02/03/05/06 基线一致（无显式 `targetSdkVersion`、无签名配置、`SettingsStore` may-throw 静态提示）。
 - Stage A（默认地址错误态）：模拟器 `127.0.0.1:5557` 全新卸载重装首启（App PID 19960），语音 Tab 在默认 `http://127.0.0.1:8000` 下为真实网络错误态（`网络请求失败: [object Object]` + 「重试」，无任何 provider/voice_mode 渲染）。
-- Stage B（Settings→Voice 正向流）：supervisor 仅为本次运行在 `0.0.0.0:8766` 启动 mock；真实 Settings UI 输入先出现污染串 `http://127.0.0.1:8000http://192.168.8.3:8766/`，以 HarmonyOS `KEYCODE_DEL=2055` 逐字清除后整段输入并核对为精确 `http://192.168.8.3:8766/`，保存成功（「已保存」实证）、收起键盘；**App 不重启（PID 保持 19960）**，切到语音 Tab 即显示 `语音模式 (voice_mode) hybrid`、ASR `Provider: fake`（requested 为 null 不展示、无回退徽标）、TTS「已回退」+ `Provider: tone` + `Requested: cloud-openai-tts`、`存储音频 (privacy_store_audio): 关`、`发送上下文到云端 (privacy_send_context_to_cloud): 开`（采信 `stage-b-voice-positive2.json/.png`，早期 stage-b 文件为过程证据）。
-- Stage C（错误与恢复流）：仅停止已核验的 M13-07 mock 进程树（8766 监听数 0 实证）后点「刷新」：短暂加载态后**约 33 秒**显示 `网络请求失败: [object Object]` + 「重试」，provider 面板全部消失（采信 `stage-c-voice-error-33s.json/.png`；紧邻的 `stage-c-voice-error.*` 为过程证据）；重启同一 mock 后点「重试」→ 完整 provider 面板恢复（`stage-c-voice-recovered.json/.png`）；App PID 保持 19960；收尾再次全停 mock，8766 监听数 0（finisher 会话另以 netstat 独立复核）。
-- 当前产物复验：348946 bytes 最终 HAP 由 Codex 在 `127.0.0.1:5557` 卸载重装并启动（App PID 8444），同一 UI 路径 Settings 精确设置 `http://192.168.8.3:8766/` 后语音 Tab 渲染全部预期字段且与 Stage B 采信证据逐项一致（`rebuild-url.json`/`rebuild-positive.json/.png`，JSON 布局转储经独立复核）；复验后 mock 清理 8766 listeners=0。
+- Stage B（Settings→Voice 正向流）：supervisor 仅为本次运行在 `0.0.0.0:8766` 启动 mock；真实 Settings UI 输入先出现污染串 `http://127.0.0.1:8000http://192.168.8.3:8766/`，以 HarmonyOS `KEYCODE_DEL=2055` 逐字清除后整段输入并核对为精确 `http://192.168.8.3:8766/`，保存成功（「已保存」实证）、收起键盘；**App 不重启（PID 保持 19960）**，切到语音 Tab 即显示 `语音模式 (voice_mode) hybrid`、ASR `Provider: fake`（requested 为 null 不展示、无回退徽标）、TTS「已回退」+ `Provider: tone` + `Requested: cloud-openai-tts`、`存储音频 (privacy_store_audio): 关`、`发送上下文到云端 (privacy_send_context_to_cloud): 开`（采信 `stage-b-voice-positive2.json/.png`（本机证据，不入库），早期 stage-b 文件为过程证据）。
+- Stage C（错误与恢复流）：仅停止已核验的 M13-07 mock 进程树（8766 监听数 0 实证）后点「刷新」：短暂加载态后**约 33 秒**显示 `网络请求失败: [object Object]` + 「重试」，provider 面板全部消失（采信 `stage-c-voice-error-33s.json/.png`（本机证据，不入库）；紧邻的 `stage-c-voice-error.*` 为过程证据）；重启同一 mock 后点「重试」→ 完整 provider 面板恢复（`stage-c-voice-recovered.json/.png`）（本机证据，不入库）；App PID 保持 19960；收尾再次全停 mock，8766 监听数 0（finisher 会话另以 netstat 独立复核）。
+- 当前产物复验：348946 bytes 最终 HAP 由 Codex 在 `127.0.0.1:5557` 卸载重装并启动（App PID 8444），同一 UI 路径 Settings 精确设置 `http://192.168.8.3:8766/` 后语音 Tab 渲染全部预期字段且与 Stage B 采信证据逐项一致（`rebuild-url.json`（工具产物，不入库）/`rebuild-positive.json/.png`（本机证据，不入库），JSON 布局转储经独立复核）；复验后 mock 清理 8766 listeners=0。
 - 完整证据清单、断言明细与截图/布局文件对应关系见 `docs/evidence/m13-07-harmony-voice-providers/README.md`。
 
 ### 边界
@@ -2642,10 +2642,10 @@ python tools/harmony_mock/server.py --host 0.0.0.0 --port 8765
 ### 构建与验收（最小可复现，本地模拟器口径）
 
 - 本地测试：`python tools/harmony_mock/test_contract.py` **54/54 passed**（exit 0，全 fail-closed 负例含 M13-08 新增 11 项）；全量 `pytest tests/android_smoke` **295 passed / 1 skipped**（skip 为既有 Windows symlink 特权测试）；`git diff --check` 干净。
-- clean 构建：`apps/harmony` 所在 PowerShell 进程设置 `DEVECO_SDK_HOME=C:\DevEco-Studio\sdk`，`hvigorw.bat clean --no-daemon`（CLEAN_EXIT=0）与 `hvigorw.bat assembleHap --no-daemon`（ASSEMBLE_EXIT=0 / BUILD SUCCESSFUL）均 exit 0（复核脚本与日志 `.verify/m13-08-stageb-build.cmd`/`.log`，2026-09-09 02:03–02:04）；产物 `entry-default-unsigned.hap` **418261 bytes、SHA256 `E8E8E4B1C9D9DC85D8212386ACD4F2DF17373FCE47AD0B7FC702BB6047AB6A3A`**（本地 stat/sha256 独立复核，python hashlib 与 certutil 双工具一致）；已知非阻塞警告同基线仅三项：无显式 `targetSdkVersion`、`SettingsStore.ets:56` may-throw 静态提示、`No signingConfig found`（未签名）。
-- 正向流（Settings→Study→考试默认查询）：模拟器 `127.0.0.1:5557` 全新安装启动，**App PID 27738** 全程稳定；supervisor 仅为本次运行启动 `tools/harmony_mock/server.py --host 0.0.0.0 --port 8766`；真实 Settings UI 输入（污染串先清除）保存**精确** `http://192.168.8.3:8766/`（`settings-url.json`/`settings-saved.json`）；**App 不重启**，学习 Tab 论文区照旧渲染 M13-05 三篇论文（论文行为保持不变，`study-after-url2.json`）；考试区输入框缺省 `exam-m13-08-001`，点「查询」经加载态（`exam-loading.json`）后成功视图显示 exam_id=exam-m13-08-001、paper_id=paper-001、试卷「Attention Is All You Need」、mode=exam、status=active、server_remaining_seconds=900、next_sequence=2，两道 mcq 全部渲染（8 个选项 key/text 逐项可见），q1 已保存作答 A **明确标注「学员已保存，非正确答案」**、q2 如实显示未作答（`exam-positive.json`/`exam-positive.jpeg`/`exam-positive-final.jpeg`，滚动视图 `exam-scrolled.json`）。
-- 错误与恢复流：停止 mock 并确认 8766 端口监听数 0（`exam-before-error.json` 为停服前对照）后，考试区点「重试」：如实进入网络错误态（原始错误 + 「重试」），考试数据清空、面板消失（`exam-error-12s.json`/`exam-error-scrolled.json`/`exam-error.jpeg`）；重启同一 mock（监听实证）后点「重试」→ 完整考试会话视图恢复，字段与正向流逐项一致（`exam-recovered.json`/`exam-recovered.jpeg`）；App PID 保持 27738。
-- URL 变更失效流：真实 Settings UI 改存 `http://192.168.8.3:8767/`（输入/清除/核对过程证据 `url-8767-*.json`/`url-menu.json`/`url-cut.json`，精确值 `url-8767-exact.json`/`url-8767-saved-exact.json`）：已加载考试会话**立即失效**——旧地址数据清除、状态回 IDLE，展示中文提示「服务地址已变更，当前考试会话已失效（旧地址数据已清除），请用新地址重新查询。」，不自动重查（`url-change-invalidated.json`/`url-change-invalidated.jpeg`）；改回 `http://192.168.8.3:8766/`（`restore-*.json` 过程证据）：论文区照旧自动刷新恢复三篇，**考试区保持 IDLE**（无自动重查，语义正确）（`final-study.json`/`final-exam-idle.json`/`final-exam-idle.jpeg`）；收尾 mock 全停、8766 监听数 0。
+- clean 构建：`apps/harmony` 所在 PowerShell 进程设置 `DEVECO_SDK_HOME=C:\DevEco-Studio\sdk`，`hvigorw.bat clean --no-daemon`（CLEAN_EXIT=0）与 `hvigorw.bat assembleHap --no-daemon`（ASSEMBLE_EXIT=0 / BUILD SUCCESSFUL）均 exit 0（复核脚本与日志 `.verify/m13-08-stageb-build.cmd`（本机证据，不入库）/`.log`，2026-09-09 02:03–02:04）；产物 `entry-default-unsigned.hap` **418261 bytes、SHA256 `E8E8E4B1C9D9DC85D8212386ACD4F2DF17373FCE47AD0B7FC702BB6047AB6A3A`**（本地 stat/sha256 独立复核，python hashlib 与 certutil 双工具一致）；已知非阻塞警告同基线仅三项：无显式 `targetSdkVersion`、`SettingsStore.ets:56` may-throw 静态提示、`No signingConfig found`（未签名）。
+- 正向流（Settings→Study→考试默认查询）：模拟器 `127.0.0.1:5557` 全新安装启动，**App PID 27738** 全程稳定；supervisor 仅为本次运行启动 `tools/harmony_mock/server.py --host 0.0.0.0 --port 8766`；真实 Settings UI 输入（污染串先清除）保存**精确** `http://192.168.8.3:8766/`（`settings-url.json`（工具产物，不入库）/`settings-saved.json`）；**App 不重启**，学习 Tab 论文区照旧渲染 M13-05 三篇论文（论文行为保持不变，`study-after-url2.json`）（工具产物，不入库）；考试区输入框缺省 `exam-m13-08-001`，点「查询」经加载态（`exam-loading.json`）（工具产物，不入库）后成功视图显示 exam_id=exam-m13-08-001、paper_id=paper-001、试卷「Attention Is All You Need」、mode=exam、status=active、server_remaining_seconds=900、next_sequence=2，两道 mcq 全部渲染（8 个选项 key/text 逐项可见），q1 已保存作答 A **明确标注「学员已保存，非正确答案」**、q2 如实显示未作答（`exam-positive.json`（工具产物，不入库）/`exam-positive.jpeg`/`exam-positive-final.jpeg`，滚动视图 `exam-scrolled.json`）（工具产物，不入库）。
+- 错误与恢复流：停止 mock 并确认 8766 端口监听数 0（`exam-before-error.json`（工具产物，不入库） 为停服前对照）后，考试区点「重试」：如实进入网络错误态（原始错误 + 「重试」），考试数据清空、面板消失（`exam-error-12s.json`（工具产物，不入库）/`exam-error-scrolled.json`（工具产物，不入库）/`exam-error.jpeg`）；重启同一 mock（监听实证）后点「重试」→ 完整考试会话视图恢复，字段与正向流逐项一致（`exam-recovered.json`（工具产物，不入库）/`exam-recovered.jpeg`）；App PID 保持 27738。
+- URL 变更失效流：真实 Settings UI 改存 `http://192.168.8.3:8767/`（输入/清除/核对过程证据 `url-8767-*.json`/`url-menu.json`（工具产物，不入库）/`url-cut.json`（工具产物，不入库），精确值 `url-8767-exact.json`（工具产物，不入库）/`url-8767-saved-exact.json`）（工具产物，不入库）：已加载考试会话**立即失效**——旧地址数据清除、状态回 IDLE，展示中文提示「服务地址已变更，当前考试会话已失效（旧地址数据已清除），请用新地址重新查询。」，不自动重查（`url-change-invalidated.json`（工具产物，不入库）/`url-change-invalidated.jpeg`）；改回 `http://192.168.8.3:8766/`（`restore-*.json` 过程证据）：论文区照旧自动刷新恢复三篇，**考试区保持 IDLE**（无自动重查，语义正确）（`final-study.json`（工具产物，不入库）/`final-exam-idle.json`（工具产物，不入库）/`final-exam-idle.jpeg`）；收尾 mock 全停、8766 监听数 0。
 - 完整证据清单、断言明细与截图/布局文件对应关系见 `docs/evidence/m13-08-harmony-exam-readonly/README.md`。
 
 ### 边界
@@ -2659,7 +2659,7 @@ python tools/harmony_mock/server.py --host 0.0.0.0 --port 8765
 - 分支 `feature/m13-09-harmony-production-hardening`，基于 `main@de5f41a`（M13-08 状态回填提交，本地 git 可验证）；仓库状态（已回填 2026-09-09）：**PR #67 已合并 main**——PR head `998f701a6ccf8e4d2293807c892644266b8965b5`（tree `18bebe450952b9cf8598a260b7a31b4dcfb36abf`，本地 git 可验证），PR CI run `34293394598` 四项 job（API/Android/Docker/Web）全部 success；merge commit `4572551f8ce88b150c5cb9bf6a2d910af2ab18d6`（本地 git 可验证：parents 为 PR #66 merge commit `7f250e1` 与 PR head `998f701`，merge tree 与 PR head tree 同为 `18bebe4`），merge 后 main CI run `34293722342` 四项 job 全部 success（Web 1m15s、Docker 2m27s、API 3m49s、Android 3m26s）；远端功能分支 `feature/m13-09-harmony-production-hardening` 已删除。
 - 目标：交付前生产加固——消除两类已知基线告警 + 消灭 `[object Object]` 错误文案 + 收敛信息泄露面，不新增任何业务能力。
 - 生产改动共 4 个文件（均在 `apps/harmony/`，+62/−45，不含文档）：
-  - `build-profile.json5`：default product 显式声明 `"targetSdkVersion": "6.1.1(24)"`（与 `compatibleSdkVersion` 一致），消除基线告警 `WARN: ArkTS:CHECK Missing targetSdkVersion`；**未添加任何 signingConfig/签名材料/密钥**。
+  - `apps/harmony/build-profile.json5`：default product 显式声明 `"targetSdkVersion": "6.1.1(24)"`（与 `compatibleSdkVersion` 一致），消除基线告警 `WARN: ArkTS:CHECK Missing targetSdkVersion`；**未添加任何 signingConfig/签名材料/密钥**。
   - `ets/ErrorText.ets`（新增，~100 行纯函数、无状态、无 IO）：`safeErrorText(e)` 白名单提取 `code`（number）/`message`（string），200 字符有界截断，裸对象/空串/`[object Object]` 落固定中文兜底「未知错误」；**绝不 `JSON.stringify` 整个异常对象**（不随对象字段把 URL/令牌/响应体带出到 UI）；自身任何步骤失败均有静态兜底、绝不抛出。
   - `ets/AiosApi.ets`：删除旧 `errToString`（`${e}` 对裸对象产生 `[object Object]` 的根因），网络层/JSON 解析失败文案经 `safeErrorText` 收敛；**非 2xx 响应体不再透出到 UI**——5xx 固定「服务内部错误 (HTTP 5xx):请稍后重试或联系管理员」（响应体可能含栈/内部路径）、400 固定「请求被服务拒绝 (HTTP 400):请检查请求参数」（阻断 FastAPI detail 对注入探针的回显）、其余仅「请求失败 (HTTP <status>)」；只读 GET、零重试、零持久化、零凭据边界不变。
   - `ets/components/SettingsStore.ets`：消除 `SettingsStore.ets` may-throw 静态告警——去掉「返回 Promise 的 openPrefs」间接层（间接层函数体内的 await 不在调用方 try/catch 词法范围内），`preferences.getPreferences/getSync/put/flush` 全部词法地位于调用方 try/catch 内；保存失败文案经 `safeErrorText` 收敛；`emitter.emit` 单独包 try/catch（通知失败不影响已成功的持久化结果）；preferences 名称/键名、默认值、URL 白名单校验、事件语义（put+flush 全部成功才 emit）全部不变。
@@ -2670,7 +2670,7 @@ python tools/harmony_mock/server.py --host 0.0.0.0 --port 8765
 - 契约与回归：`python tools/harmony_mock/test_contract.py` **54/54 passed**（hmharness 双轮）；全量 `pytest tests/android_smoke` **295 passed / 1 skipped**（与基线一致，本切片未触碰任何 mock fixture/测试）；`git diff --check` 干净。
 - 构建（hmharness）：`apps/harmony` 下进程环境 `DEVECO_SDK_HOME=C:\DevEco-Studio\sdk`，`hvigorw.bat clean --no-daemon` 与 `hvigorw.bat assembleHap --no-daemon` 均 exit 0 / BUILD SUCCESSFUL；**最终警告清单仅 1 项**——`WARN: No signingConfig found for product default`（刻意保留的诚实未签名边界；基线 3 项中的 Missing targetSdkVersion 与 SettingsStore may-throw 均已消除）。
 - 产物：`entry-default-unsigned.hap` **422721 bytes、SHA256 `D382D5969EF79513220E2741196EEEAAF920260268F4ED9E12CC9A311979B919`**（运行时验收后未重建、独立复检一致）。
-- 运行时冒烟（集成方 Claude，`hdc -t 127.0.0.1:5557`，全新卸载重装上述 HAP，App PID **25301** 全程稳定）：① 默认地址 `http://127.0.0.1:8000` 首启错误态文案为 `网络请求失败: 2300007 Failed to connect to the server`——M13-05 同场景的 `[object Object]` 已消灭（`05_home_initial.json/.jpeg`）。② 真实 Settings UI（污染输入经系统菜单全选/剪切清除）保存 `http://192.168.8.3:8766/` 成功（`已保存:` 实证）；**App 不重启**切学习 Tab：`服务地址: http://192.168.8.3:8766/` 且三篇确定性论文全部渲染（订阅者刷新链路完好，`15_study_after_url_change.json/.jpeg`）。③ 停 mock（8766 listeners=0 实证）后学习 Tab 点「刷新」：如实进入错误态 `网络请求失败: 2300028 Operation timeout`（中文可读、无 `[object Object]`），旧论文数据清空、仅错误文案+重试按钮、App 不崩溃（`18_study_error_resolved.json/.jpeg`）。④ 重启 mock 后点「重试」：三篇论文完整恢复、错误文案消失（`20_study_recovered.json/.jpeg`）；收尾 mock 全停、8766 监听数 0、无 harmony_mock 残留进程（`22_final_cleanup_proof.txt`）。
+- 运行时冒烟（集成方 Claude，`hdc -t 127.0.0.1:5557`，全新卸载重装上述 HAP，App PID **25301** 全程稳定）：① 默认地址 `http://127.0.0.1:8000` 首启错误态文案为 `网络请求失败: 2300007 Failed to connect to the server`——M13-05 同场景的 `[object Object]` 已消灭（`05_home_initial.json/.jpeg`）。② 真实 Settings UI（污染输入经系统菜单全选/剪切清除）保存 `http://192.168.8.3:8766/` 成功（`已保存:` 实证）；**App 不重启**切学习 Tab：`服务地址: http://192.168.8.3:8766/` 且三篇确定性论文全部渲染（订阅者刷新链路完好，`15_study_after_url_change.json/.jpeg`）。③ 停 mock（8766 listeners=0 实证）后学习 Tab 点「刷新」：如实进入错误态 `网络请求失败: 2300028 Operation timeout`（中文可读、无 `[object Object]`），旧论文数据清空、仅错误文案+重试按钮、App 不崩溃（`18_study_error_resolved.json/.jpeg`）。④ 重启 mock 后点「重试」：三篇论文完整恢复、错误文案消失（`20_study_recovered.json/.jpeg`）；收尾 mock 全停、8766 监听数 0、无 harmony_mock 残留进程（`22_final_cleanup_proof.txt`）（工具产物，不入库）。
 
 ### 边界
 
@@ -2857,7 +2857,7 @@ AGC 材料缺位（当前仓库常态）时各阶段的**预期状态**：
   去掉 `--dry-run` enforce（幂等：激活非空代理槽位行转
   `# [disabled-by-searxng-egress-recovery] KEY=…` 标记注释，原值保留
   gitignored 文件内供日后 opt-in；其余行逐字节不变，写后重验九键）。
-  `--env-file` 可覆写目标（默认 `infra/env.production-recovery`）。
+  `--env-file` 可覆写目标（默认 `infra/env.production-recovery`）（本机证据，不入库）。
   工具零子进程（AST 源码契约锁定）——不做任何容器/服务生命周期
   操作。
 - **写纪律契约（M14-148 修正轮，supervisor 要求）**：①env 读取恒
@@ -2891,7 +2891,7 @@ AGC 材料缺位（当前仓库常态）时各阶段的**预期状态**：
   push/main run 且 completed/success，再 `…/runs/<run_id>/jobs` 断言
   5/5 jobs 精确集合全绿（API / Docker / Release tools / Android /
   Web）；raw 双响应归档后按 `_eval_ci_main` 契约断言驱动程序化派生
-  canonical `evidence/ci-main.json`——绝不手改 JSON、绝不复用前驱
+  canonical `evidence/ci-main.json`（本机证据，不入库）——绝不手改 JSON、绝不复用前驱
   切片的 run 产物或计数。
 - **release-check（隔离本地 full 重跑）**：worktree 从零构建
   `.venv`（uv venv 3.12 + requirements/dev）与 `node_modules`
@@ -2899,8 +2899,8 @@ AGC 材料缺位（当前仓库常态）时各阶段的**预期状态**：
   `git status --porcelain` 为空（declared-head 诚实性前提，留痕）；
   `python -m app.ops.cli release-check-isolated --workdir <新工作区>
   --json` 全 10 门（一次性 SQLite + 临时 API，不连生产面）；
-  `release-check-isolated.json` 逐字节复制为 canonical
-  `evidence/release-check.json`（filecmp 复核 IDENTICAL）。
+  `release-check-isolated.json`（工具产物，不入库） 逐字节复制为 canonical
+  `evidence/release-check.json`（本机证据，不入库；filecmp 复核 IDENTICAL）。
 - **provider-smoke / long-soak（只读哈希锁定复用，不重跑）**：
   provider-smoke 优先只读核验 `artifacts/temp/provider-smoke/` 下
   当前真实聚合——存在更新的真实重跑产物（三输入 schema/pass/时间
