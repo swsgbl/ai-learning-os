@@ -643,7 +643,9 @@ monitoring_pipeline / sidecar / 控制器 / 既有 VBS 与任务）：
 # 仓库根（Windows 侧）
 python tools/voice/wsl_keepalive.py status          # 0=健康 / 1=未保护
 python tools/voice/wsl_keepalive.py start           # 幂等：已有附着进程则零 spawn
-# 计划任务（登录时 + 每 5 分钟幂等 ensure；Install/Uninstall 需精确确认短语）
-pwsh -File tools/voice/register_wsl_keepalive_task.ps1                                   # Check（只读）
-pwsh -File tools/voice/register_wsl_keepalive_task.ps1 -Mode Install -Confirm "EXECUTE WSL KEEPALIVE SCHEDULER CHANGE"
+# 计划任务 AIOS-WSL-KeepAlive（每 5 分钟幂等 ensure，登录后持续；Install/Uninstall 需精确确认短语，
+# 缺短语一律拒绝且零计划任务变更；须从主检出执行——任务里的脚本路径取自注册位置）
+python tools/voice/wsl_keepalive.py check                                                  # 只读：0=已注册且健康
+python tools/voice/wsl_keepalive.py install   --confirm "EXECUTE WSL KEEPALIVE SCHEDULER CHANGE"
+python tools/voice/wsl_keepalive.py uninstall --confirm "EXECUTE WSL KEEPALIVE SCHEDULER CHANGE"
 ```
