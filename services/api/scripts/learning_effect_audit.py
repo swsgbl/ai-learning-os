@@ -270,14 +270,22 @@ def golden_gain_benchmark() -> dict:
 
     生产实录两例：0→100（+100）与 12.5→?——用黄金集难度分布给出
     「随机作答期望分」作为地板基线（4 选 1 mcq 期望 25%）。
+
+    效应量基准（独立复核 2026-12 更正为可一手核对的数值；原「Adesope 2017
+    g≈0.5-0.7」的精确数值无法从一手来源核到）：
+    - Rowland 2014（Psych Bull 140:1432）：测试 vs 重学 g=0.50 [0.42, 0.58]；
+    - Yang et al. 2021（Psych Bull 147:399）：课堂测验 g=0.499；
+    - Murray, Horner & Göbel 2025（Educ Psychol Rev 37:75）：数学——间隔 g=0.28、
+      测试 vs 重学 g=0.18（95% CI 跨零）；与试点学科（SQL/Python/离散数学）领域匹配。
     """
     return {
         "random_floor_pct": 25.0,
         "perfect_ceiling_pct": 100.0,
-        "test_effect_meta_g": (0.50, 0.70),
-        "spacing_effect_meta_g": 0.28,
-        "note": "检索练习效应元分析 g≈0.5-0.7（Adesope 2017）；间隔效应 g≈0.28"
-        "（Murray 2025）——真实学习者数据积累后与这两个基准对照",
+        "testing_vs_restudy_g": {"rowland_2014_general": 0.50, "yang_2021_classroom": 0.499},
+        "math_spacing_g": 0.28,
+        "math_testing_vs_restudy_g": 0.18,
+        "note": "通用领域测试效应 g≈0.5；数学领域间隔 g=0.28、测试效应 g=0.18（CI 跨零）"
+        "——试点学科为数学类，对照基准取后者",
     }
 
 
@@ -326,7 +334,11 @@ def main() -> int:
     bench = golden_gain_benchmark()
     print(
         f"  随机地板 {bench['random_floor_pct']}% / 满分天花板 {bench['perfect_ceiling_pct']}%"
-        f" / 测试效应元分析 g {bench['test_effect_meta_g']}"
+        f" / 测试 vs 重学 g {bench['testing_vs_restudy_g']}"
+    )
+    print(
+        f"  数学领域（Murray 2025）：间隔 g {bench['math_spacing_g']}"
+        f" / 测试 vs 重学 g {bench['math_testing_vs_restudy_g']}（95% CI 跨零）"
     )
 
     print("\n[4] 结论与限制")

@@ -40,6 +40,7 @@ import struct
 import subprocess
 import sys
 import threading
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Self
@@ -894,7 +895,11 @@ def test_tls_probe_formats_real_cert_dn_without_network(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """tls_probe 端到端（打桩 socket/ssl，零网络）：真实嵌套证书结构
-    产出可读 subject/issuer 与剩余有效期，不再在 DN 格式化处崩溃。"""
+    产出可读 subject/issuer 与剩余有效期，不再在 DN 格式化处崩溃。
+
+    时钟经 now 注入：剩余有效期是相对固定时刻的精确值，不随日历漂移
+    ——旧断言 remain_days > 300 以真实时钟计算，证书到期前不足 300 天
+    起必然失败（2026-12-01 起任何 CI 运行都会红）。"""
 
     real_cert = {
         "subject": REAL_CERT_SUBJECT,
@@ -928,13 +933,17 @@ def test_tls_probe_formats_real_cert_dn_without_network(
     )
     monkeypatch.setattr(preflight.ssl, "create_default_context", lambda: _FakeContext())
     endpoint = preflight.Endpoint(url="https://edge.acme-public.org", host="edge.acme-public.org", port=443)
-    facts = preflight.tls_probe(endpoint, timeout=5)
+    fixed_now = datetime(2026, 9, 28, 12, 0, tzinfo=timezone.utc)  # 距 notAfter 恰好 365 天
+    facts = preflight.tls_probe(endpoint, timeout=5, now=fixed_now)
     assert facts["subject"] == "commonName=ndtool.cn"
     assert facts["issuer"] == "countryName=US, organizationName=Let's Encrypt, commonName=YE1"
     assert facts["not_after"] == "Sep 28 12:00:00 2027 GMT"
-    assert isinstance(facts["remain_days"], int) and facts["remain_days"] > 300, (
-        "notAfter 解析链路随 DN 修复一并回归"
-    )
+    assert facts["remain_days"] == 365, "notAfter 解析链路随 DN 修复一并回归"
+    # 到期边界的取整（floor）语义：到期前 1 秒=0、到期时刻=0、过期 1 秒=-1
+    expiry = datetime(2027, 9, 28, 12, 0, 0, tzinfo=timezone.utc)
+    for offset_seconds, expected in ((-1, 0), (0, 0), (1, -1)):
+        edge_now = expiry + timedelta(seconds=offset_seconds)
+        assert preflight.tls_probe(endpoint, timeout=5, now=edge_now)["remain_days"] == expected
 
 
 def test_cli_entrypoint_module_compatible() -> None:
