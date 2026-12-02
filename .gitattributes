@@ -2,3 +2,5 @@
 *.sh text eol=lf
 # M10-05: coturn .env 示例保持 LF（CRLF 尾部 CR 字符会污染 compose env 值）
 infra/coturn/.env.example text eol=lf
+# 语音服务 systemd 单元模板保持 LF（由 install_systemd_units.sh 渲染；CR 会进 ExecStart 的路径参数）
+*.service text eol=lf

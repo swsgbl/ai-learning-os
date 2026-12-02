@@ -1,0 +1,18 @@
+# AIOS CosyVoice TTS（8011）
+# 模板：tools/voice/systemd/aios-cosyvoice.service，由 tools/voice/install_systemd_units.sh 渲染安装
+# （仓库根、服务用户两个占位符替换为实际值）。/etc/systemd/system 下的副本不要手改——重装会被覆盖。
+[Unit]
+Description=AIOS CosyVoice TTS (port 8011)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart="@REPO_ROOT@/artifacts/voice/cosyvoice/venv/bin/python" "@REPO_ROOT@/tools/voice/cosyvoice_openai_bridge.py" --host 0.0.0.0 --port 8011 --repo-dir "@REPO_ROOT@/artifacts/voice/cosyvoice/CosyVoice" --model-dir "@REPO_ROOT@/artifacts/voice/cosyvoice/Fun-CosyVoice3-0.5B"
+# 不需要 ExecStartPost 预热：bridge 加载完模型后自己先合成一遍「预热。」才把 /health 置 200
+# （cosyvoice_openai_bridge.py 的 _warm_up，COSYVOICE_BRIDGE_WARMUP 缺省开启）。
+Restart=always
+RestartSec=10
+User=@SERVICE_USER@
+
+[Install]
+WantedBy=multi-user.target
