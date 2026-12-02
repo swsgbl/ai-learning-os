@@ -277,10 +277,14 @@ describe("speakQuestionWithEvents：朗读真实完成才发读题事件", () =>
     const gateQuestion = deferred<void>();
     const gateOptions = deferred<void>();
     const spoken: string[] = [];
+    const segments: string[] = [];
+    const aligned: string[] = []; // onSession：每条命令响应的 status（即时对齐）
     let call = 0;
-    const speakPhase = (text: string) => {
+    const speakPhase = (text: string, segment: string) => {
       call += 1;
       spoken.push(text);
+      segments.push(segment);
+      aligned.push(`speak:${segment}`);
       return call === 1 ? gateQuestion.promise : gateOptions.promise;
     };
 
@@ -291,12 +295,15 @@ describe("speakQuestionWithEvents：朗读真实完成才发读题事件", () =>
       index: 0,
       total: 3,
       speakPhase,
+      onSession: (session) => aligned.push(session.status),
     });
 
     // 题面朗读未完成：只允许 start_reading 已发出，question_read 不发
     await flush();
     expect(urlsOf(fetch)).toEqual([`${API_BASE}/api/v1/voice/sessions/sess-1/commands`]);
     expect(bodiesOf(fetch)[0]).toEqual({ type: "start_reading" });
+    // start_reading 的响应在任何朗读开始之前就已回传（调用方据此对齐本地视图）
+    expect(aligned).toEqual(["READING_QUESTION", "speak:question"]);
 
     // 题面朗读完成 → question_read 发出；选项未读完 → options_read 不发
     gateQuestion.resolve();
@@ -313,6 +320,16 @@ describe("speakQuestionWithEvents：朗读真实完成才发读题事件", () =>
     expect(spoken.length).toBe(2);
     expect(spoken[0]).toContain("切线斜率");
     expect(spoken[1]).toContain("选项 A");
+    // 独立复核 2026-12：每段标明是题面还是选项（UI「正在朗读题面…/选项…」）
+    expect(segments).toEqual(["question", "options"]);
+    // 每条命令的响应按顺序即时回传（朗读失败时调用方也已知道服务端已前进到的状态）
+    expect(aligned).toEqual([
+      "READING_QUESTION",
+      "speak:question",
+      "READING_OPTIONS",
+      "speak:options",
+      "WAITING_ANSWER",
+    ]);
   });
 
   it("题面朗读失败/中断：零读题事件（只保留已真实完成的 start_reading），错误原样抛出", async () => {

@@ -13,6 +13,7 @@ endpoint 未配置时降级零依赖替身并在 providers 视图与响应头透
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import time
 
@@ -45,6 +46,7 @@ from app.voice.providers import (
     LOCAL_ASR,
     LOCAL_TTS,
     TTS_LOCAL_COSYVOICE,
+    TTS_STREAM_END_MARKER,
     TTS_STREAM_FORMAT,
     CloudOpenAiAsrProvider,
     CloudOpenAiTtsProvider,
@@ -60,6 +62,7 @@ from app.voice.routing import (
     resolve_tts,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/voice", tags=["voice"])
 
 _ROOM_RE = re.compile(r"^[A-Za-z0-9_-]{3,64}$")
@@ -354,12 +357,15 @@ async def synthesize_stream(payload: SynthesizeRequest, request: Request) -> Res
     """文本→流式 PCM（独立复核 2026-12 升级）：逐块返回，首块到达即可开始播放。
 
     - 仅流式能力的 provider 可用（当前 local-cosyvoice：bridge 的 token 级流式，
-      实测首块 ≈1.5 s，整段 WAV 为 3.4–9.7 s）；不支持 → 404，客户端回落整段
-      /synthesize（WAV）；
+      恒定 2 s 块，实测首块 ≈2 s，整段 WAV 为 3.4–9.7 s）；不支持 → 404，客户端
+      回落整段 /synthesize（WAV）；
     - 线格式经响应头透出：X-Audio-Format / X-Audio-Sample-Rate / X-Audio-Channels；
       X-First-Audio-Ms = 请求到首块的服务端观测；
-    - 首块之前的失败与整段路径同款（502 + 固定脱敏文案）；流开始后的失败只表现
-      为流提前结束（客户端以收到的字节数为准）；
+    - 首块之前的失败与整段路径同款（502 + 固定脱敏文案）；流开始之后的失败表现为
+      流在没有结束标记的情况下终止——客户端（apps/web/src/lib/pcm-stream-player.ts）
+      只有看到 TTS_STREAM_END_MARKER 才记为播完，否则如实失败，不把截断的音频
+      当作完整播报。不用「连接中断」当信号：BaseHTTPMiddleware / 反向代理都可能把
+      异常退出转成干净结束；
     - 埋点：first_audio（到首块）与 tts（到流结束）——此前 first_audio 阶段只有
       客户端上报、没有服务端观测边界。
     """
@@ -395,6 +401,8 @@ async def synthesize_stream(payload: SynthesizeRequest, request: Request) -> Res
         "X-Voice-Provider": provider.name,
         "X-Voice-Fallback": "1" if choice.fallback else "0",
         "Cache-Control": "no-store",
+        # 反向代理（nginx）缺省缓冲上游响应：显式关闭，首块即透到客户端
+        "X-Accel-Buffering": "no",
     }
 
     async def body():
@@ -402,8 +410,12 @@ async def synthesize_stream(payload: SynthesizeRequest, request: Request) -> Res
         try:
             async for chunk in stream:
                 yield chunk
-        except ProviderUnavailable:
-            return  # 头已发出：只能结束流（见 docstring），不让异常穿过已开始的响应
+        except ProviderUnavailable as cause:
+            # 头已发出，改不了状态码；不写结束标记——客户端据此识别截断并如实失败
+            # （cause 的文案已由 provider 脱敏）
+            logger.warning("tts_stream_failed_after_first_audio: %s", cause)
+            return
+        yield TTS_STREAM_END_MARKER
         await _record_trace(request, stage="tts", duration_ms=int((time.monotonic() - t0) * 1000))
 
     return StreamingResponse(body(), media_type="application/octet-stream", headers=headers)

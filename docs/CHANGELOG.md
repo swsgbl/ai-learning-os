@@ -41,7 +41,32 @@ versionCode 17 → 18 · versionName 0.5.1 → 0.5.2
   10 分钟）——改为 `tools/voice/wsl_keepalive.py` 的 `install` / `uninstall` / `check`
   （任务 XML + `schtasks /Create /XML`，与语音看护任务同款；install/uninstall 需精确
   确认短语），移除 PowerShell 注册脚本。
-- Web/App 端渐进播放与 STT 换引擎为后续工作（ADR-002 §后续）。
+- **Web 渐进播放**（ADR-002「渐进播放」）：朗读缺省走 `POST /api/v1/voice/synthesize/stream`，
+  Web Audio 攒够 2 s 起播、各块按采样首尾相接排期；首声 短/中/长 ≈1.5 / 2.0 / 1.9 s
+  （整段 WAV 通道 3.4 / 7.5 / 9.7 s）。扬声器出声前的任何流式失败（provider 不支持、
+  首块前 502、格式头不认识、网络错误、空流）一律回落整段 WAV；出声后中断如实失败；
+  最新一次朗读胜出。
+- **桥接块长定为恒定 2 s**（`COSYVOICE_BRIDGE_STREAM_HOP_TOKENS` / `_MAX_HOP_TOKENS`
+  缺省 50/50）：上游缺省每块翻倍到 4 s，4 s 的块要 2.0–2.6 s 才产出，长文本需
+  0.31–0.60 s 起播提前量才不断续；恒定 2 s 块每块 1.0–1.9 s 产出、全程领先播放期限，
+  总时长持平，块边界无爆音（`docs/evidence/voice-upgrade-2026-12/` §7）。
+- **流式完整性**：`/synthesize/stream` 正常结束的最后一个块是结束标记（`AIOS_TTS_END`），
+  流开始后失败则不写；播放器只有看到标记才记为播完。不用连接中断当信号
+  （`BaseHTTPMiddleware` 会把异常退出补成干净结束）。另：响应带 `X-Accel-Buffering: no`
+  （关 nginx 缓冲），CORS 显式暴露 `X-Audio-*` / `X-Voice-*` 头。
+- **基准工具**：`tools/voice/voice_latency_bench.py --cadence` 测各爆发块时长/到达间隔与
+  不断续所需起播提前量（`--text 名字=文本` 复现特定证据）。
+- **朗读界面（modern-web-guidance）**：题目卡新增朗读状态指示——「正在准备题面语音…」→
+  「正在朗读题面…」，以扬声器真实出声时刻切换（此前只有「重复读题」图标在闪烁）；
+  准备态由原生 `<progress>` 承载进度语义、不用 live region；视觉默认静态。「重复读题」
+  朗读期间由 `disabled` 改为 `aria-disabled` + JS 守卫：按钮保持可聚焦、名称稳定，读完后
+  焦点还在原处。强制颜色模式下 box-shadow 焦点环退回系统色描边（此前不可见）。
+- **真实浏览器暴露并修复的两处**（Chrome 158，见证据 §8）：① 无用户手势的页面（直接
+  刷新）里 `AudioContext.resume()` 挂起到点击为止——流式播放器会永久停在「正在准备」；
+  改为 1.5 s 有界等待后回落整段，由 `<audio>` 给出权威错误。② 朗读命令的响应即时回传
+  对齐本地视图：状态框如实显示 `READING_*`，朗读失败后点一次「重复读题」即重试（此前
+  先撞 409 再重新对齐，要点两次）。
+- App 端渐进播放与 STT 换引擎为后续工作（ADR-002 §后续）。
 
 ## 独立复核审计 2026-12 —— 证据可核门禁、变异棘轮、稳健性重算（#513 + 迭代 2）
 

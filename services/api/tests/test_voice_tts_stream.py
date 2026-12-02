@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from app.core.config import get_settings
 from app.main import create_app
 from app.voice.providers import (
+    TTS_STREAM_END_MARKER,
     TTS_STREAM_FORMAT,
     LocalCosyVoiceTtsProvider,
     ProviderUnavailable,
@@ -160,7 +161,7 @@ def test_stream_route_returns_pcm_chunks_with_format_headers(monkeypatch, _stub_
     with TestClient(create_app(None)) as client:
         response = client.post("/api/v1/voice/synthesize/stream", json={"text": "请听题"})
     assert response.status_code == 200
-    assert response.content == b"\x01\x00\x02\x00\x03\x00"
+    assert response.content == b"\x01\x00\x02\x00\x03\x00" + TTS_STREAM_END_MARKER  # 音频块 + 结束标记
     assert response.headers["content-type"].startswith("application/octet-stream")
     assert response.headers["x-audio-format"] == TTS_STREAM_FORMAT == "pcm_s16le"
     assert response.headers["x-audio-sample-rate"] == "24000"
@@ -201,10 +202,43 @@ def test_stream_route_empty_stream_is_502(monkeypatch, _stub_stream_tts) -> None
     assert response.json() == {"detail": "本地 TTS 响应音频为空"}
 
 
-def test_stream_route_failure_after_first_chunk_keeps_first_chunk_only(monkeypatch, _stub_stream_tts) -> None:
+def test_stream_route_failure_after_first_chunk_ends_without_end_marker(monkeypatch, _stub_stream_tts) -> None:
+    """流开始后失败：头已发出，改不了状态码——只能不给结束标记。客户端只有看到
+    TTS_STREAM_END_MARKER 才把朗读记为完成，否则如实失败（不把截断的音频当作完整播报）。
+    不用「连接中断」当信号：BaseHTTPMiddleware 会把内层流的异常退出转成干净结束。"""
     _StreamStubTts.fail_after_first = True
     _configure(monkeypatch, mode="local")
     with TestClient(create_app(None)) as client:
         response = client.post("/api/v1/voice/synthesize/stream", json={"text": "文本"})
     assert response.status_code == 200
-    assert response.content == b"\x01\x00\x02\x00"  # 流提前结束：只有首块，不冒充完整音频
+    assert response.content == b"\x01\x00\x02\x00"  # 只有首块，没有结束标记
+
+
+def test_stream_end_marker_is_even_length_and_not_silence() -> None:
+    """标记必须是 PCM16 完整样本的整数倍（不破坏样本对齐），且不能是静音（全 0）。"""
+    assert len(TTS_STREAM_END_MARKER) % 2 == 0
+    assert set(TTS_STREAM_END_MARKER) != {0}
+    assert len(TTS_STREAM_END_MARKER) >= 8
+
+
+def test_stream_route_disables_proxy_buffering(monkeypatch, _stub_stream_tts) -> None:
+    """nginx 缺省缓冲上游响应：首块要立即透到客户端，否则渐进播放名存实亡。"""
+    _configure(monkeypatch, mode="local")
+    with TestClient(create_app(None)) as client:
+        response = client.post("/api/v1/voice/synthesize/stream", json={"text": "文本"})
+    assert response.headers["x-accel-buffering"] == "no"
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_stream_headers_are_exposed_cross_origin(monkeypatch, _stub_stream_tts) -> None:
+    """Web 与 API 跨源（本地开发即如此）：浏览器只让脚本读到被显式暴露的响应头——
+    流式线格式与通道身份不暴露的话客户端读不到 X-Audio-*，渐进播放会静默退回整段。"""
+    _configure(monkeypatch, mode="local")
+    with TestClient(create_app(None)) as client:
+        response = client.post(
+            "/api/v1/voice/synthesize/stream", json={"text": "文本"}, headers={"Origin": "http://127.0.0.1:3010"},
+        )
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://127.0.0.1:3010"
+    exposed = {name.strip() for name in response.headers["access-control-expose-headers"].lower().split(",")}
+    assert {"x-audio-format", "x-audio-sample-rate", "x-audio-channels", "x-voice-provider", "x-voice-fallback"} <= exposed

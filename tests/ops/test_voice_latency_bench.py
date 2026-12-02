@@ -86,6 +86,83 @@ def test_main_rejects_zero_runs(bench) -> None:
         bench.main(["--runs", "0"])
 
 
+# ---------- 流式到达节奏（--cadence）：播放器抖动缓冲阈值的客观依据 ----------
+
+
+def test_analyse_cadence_groups_bursts_and_computes_required_lead(bench) -> None:
+    rate = 24000
+    second = 2 * rate
+    # 块 1：1.36 s 音频（同一次产出被拆成两次读，间隔 1 ms → 合并为一个爆发块）
+    # 块 2：2.0 s，到达时块 1 还剩 50 ms 没播完（余量）；块 3：4.0 s，到达时已欠载 240 ms
+    arrivals = [
+        (1.000, 0.085 * second), (1.001, 1.275 * second),
+        (2.310, 2.0 * second),
+        (4.600, 4.0 * second),
+    ]
+    cadence = bench.analyse_cadence(arrivals, rate)
+    assert cadence["first_byte_ms"] == 1000 and cadence["total_ms"] == 4600
+    assert cadence["bursts_s"] == [1.36, 2.0, 4.0] and cadence["gaps_ms"] == [1310, 2290]
+    assert cadence["audio_s"] == pytest.approx(7.36, abs=0.01)
+    # max(2.31 − 1.0 − 1.36, 4.6 − 1.0 − 3.36) = max(−0.05, +0.24)
+    assert cadence["required_lead_ms"] == 240
+
+
+def test_analyse_cadence_reports_margin_when_every_burst_arrives_early(bench) -> None:
+    # 恒定 2 s 块、每块 1.3 s 产出：全程领先播放期限 → 无需任何起播提前量
+    arrivals = [(1.9, 2.36 * 48000)] + [(1.9 + 1.3 * index, 2.0 * 48000) for index in range(1, 6)]
+    cadence = bench.analyse_cadence(arrivals, 24000)
+    assert cadence["required_lead_ms"] < 0
+    assert cadence["bursts_s"] == [2.36, 2.0, 2.0, 2.0, 2.0, 2.0]
+
+
+def test_analyse_cadence_handles_empty_stream(bench) -> None:
+    assert bench.analyse_cadence([], 24000) == {
+        "first_byte_ms": 0, "total_ms": 0, "audio_s": 0.0, "bursts_s": [], "gaps_ms": [], "required_lead_ms": 0,
+    }
+
+
+def test_run_cadence_adds_stream_passes_and_reports(bench, monkeypatch) -> None:
+    calls: list[str] = []
+
+    class _Response(io.BytesIO):
+        headers: ClassVar[dict[str, str]] = {"X-Sample-Rate": "24000"}
+
+    def opener(request, timeout=180.0):
+        url = request.full_url
+        if url.endswith("/stream"):
+            calls.append(json.loads(request.data)["input"])
+            return _Response(b"\x00\x00" * 48000)  # 一次读全部到达：单个爆发块（2 s @24kHz）
+        return _Response(_wav(1.0))
+
+    monkeypatch.setattr(bench.urllib.request, "urlopen", opener)
+    texts = {"tiny": "短句"}
+    report = bench.run("http://tts/v1", None, runs=3, model="m", stream=True, cadence=True, texts=texts)
+    assert calls.count("短句") == 3 + 3  # 常规流式 3 次 + 节奏测量 3 次
+    cadence = report["tts"]["tiny"]["stream_cadence"]
+    assert cadence["required_lead_ms_max"] == 0 and cadence["required_lead_ms_median"] == 0
+    assert cadence["bursts_s_run1"] == [2.0] and cadence["gaps_ms_run1"] == []
+    assert report["texts"] == texts  # 文本入档，数字可对回原文
+    assert "stream_cadence" not in bench.run("http://tts/v1", None, runs=1, model="m", stream=True, texts=texts)["tts"]["tiny"]
+
+
+def test_main_cadence_requires_stream_and_parses_texts(bench, monkeypatch, capsys) -> None:
+    with pytest.raises(SystemExit):
+        bench.main(["--cadence", "--no-stream"])
+    with pytest.raises(SystemExit):
+        bench.main(["--text", "没有等号"])
+    seen: list[dict[str, object]] = []
+
+    def fake_run(*args, **kwargs):
+        seen.append(kwargs)
+        return {"tts_endpoint": "x", "model": "m", "runs": 1, "tts": {}, "asr": {}}
+
+    monkeypatch.setattr(bench, "run", fake_run)
+    assert bench.main(["--json", "--cadence", "--text", "xlong=很长的一句", "--asr", ""]) == 0
+    assert seen[0]["cadence"] is True
+    assert seen[0]["texts"]["xlong"] == "很长的一句" and set(bench.TEXTS) <= set(seen[0]["texts"])  # 追加而非替换
+    assert capsys.readouterr().out.strip().startswith("{")
+
+
 def test_bench_is_stdlib_only() -> None:
     source = TOOL.read_text(encoding="utf-8")
     for third_party in ("import requests", "import httpx", "import torch", "from fastapi"):

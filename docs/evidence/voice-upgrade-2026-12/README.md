@@ -70,12 +70,102 @@
 
 ## 6. 未做 / 边界
 
-- Web/App 端仍是整段 WAV 播放（`server-tts.ts`）——流式端点就位，渐进播放是下一步。
+- App 端仍是整段 WAV 播放；Web 端已改渐进播放（§7）。
 - ASR 未升级：运行时是 CPU 版 PyTorch（2.14.0+cpu）。候选见 ADR §后续。
   观察（单次，未做受控复现）：生产 funasr-server 闲置约一小时后的第一个请求耗时约 11 s
   （稳态 1.2 s）——ASR 侧同样存在冷启动，TTS 的预热思路应同样适用。
-- 剩余首包约 1.4–1.65 s 的构成：语言模型首 token 约 0.4–0.5 s + 41 token 约 1.0 s + 声学
+- 剩余首包的构成：语言模型首 token 约 0.4–0.5 s + 首块语音 token 约 1.0–1.4 s + 声学
   模型约 0.2–0.3 s。再往下需要更快的语言模型推理（vLLM 后端）或 fp16（音质未评估）。
 - 总合成速度 RTF≈0.5–0.6 对这颗 GPU 偏慢，瓶颈在语言模型解码（42–46 token/s）。
 - 复现命令（WSL 内，仓库根）：`python3 tools/voice/voice_latency_bench.py --json`；
-  旧版 bridge（无 /stream）加 `--no-stream`。
+  旧版 bridge（无 /stream）加 `--no-stream`；到达节奏加 `--cadence`（见 §7）。
+
+## 7. 渐进播放的三个决策依据：块到达节奏、块长、边界连续性（真实模型）
+
+§5 的「首块到达即可连续播放」只对短句成立。逐次读记录到达时刻后（`--cadence`），
+音频是成**爆发块**到达的，边到边播是否断续取决于每个块到达时前一块是否还没播完。
+
+**required_lead_ms** = max(第 k 块到达 − 首块到达 − 前面各块总时长)：正值 = 不提前
+起播就会断续这么多；负值 = 不提前起播也有这么多余量。
+
+### 7.1 上游缺省块长（25 → 50 → 100，每请求复位；生产 bridge 8011，每档 8 次）
+
+| 文本 | 爆发块（秒） | required_lead 中位 / 最大 | 4 秒块的产出耗时 |
+|---|---|---|---|
+| 短 | 1.36 → 尾 | −856 / −85 ms | — |
+| 中 | 1.36 → 2.0 → 尾 | **+36 / +200 ms** | — |
+| 长 | 1.36 → 2.0 → 4.0 → 4.0 | **+309 / +604 ms** | 2.0–2.6 s（8 轮 1.95–2.63） |
+
+长文本要 0.3–0.6 s 的起播提前量才不断续；首块只带 1.36 s 音频，起播提前量直接叠加
+到首声延迟上。根因是上游每产出一块把块长翻倍（`min(上限, 块长×2)`）——flow 每块从头
+重算整段，块越长总开销越小，但 4 s 的块要 2.0–2.6 s 才产出，追不上播放。
+
+### 7.2 恒定 2 s 块（首块 = 上限 = 50 token；临时实例 18011，每档 6 次）
+
+| 文本 | 音频 | 首块到达 | 总时长 | 爆发块（秒） | required_lead 最大 |
+|---|---|---|---|---|---|
+| 短 | 2.3 s | 1430 ms | 1430 ms | 2.36（整句） | −85 ms |
+| 中 | 6.3 s | 1910 ms | 4020 ms | 2.36 → 2.0 → 2.0 | −85 ms |
+| 长 | 12.0 s | 1810 ms | 8060 ms | 2.36 → 2.0 × 4 | −85 ms |
+| 超长 | 38.6 s | 1990 ms | 27030 ms | 2.36 → 2.0 × … | −85 ms |
+
+- 每个 2 s 块 1.0–1.9 s 产出（句界处最长），全程领先播放期限：**无需任何起播提前量**，
+  首块 2.36 s 到达即可起播。
+- 总时长与翻倍方案持平（长 8.06 s vs 7.7–9.3 s；超长 RTF 0.70），首块到达略晚
+  （1.8–2.0 s vs 1.4–1.7 s），但可起播时刻更早：**首声 ≈ 首块到达 + 80 ms**，
+  短/中/长 = 1.5 / 2.0 / 1.9 s（整段 WAV 通道 3.4 / 7.5 / 9.7 s）。
+- 边界连续性（numpy，3 句共 8 个块边界）：边界处样本跳变最大是块内相邻样本差 99.9
+  分位的 **0.22 倍**，两侧能量/过零率连续——小块没有引入爆音或拼接缝。
+
+方法：bridge 临时实例（`COSYVOICE_BRIDGE_STREAM_HOP_TOKENS` / `_MAX_HOP_TOKENS`）
+与生产实例共存于同一 GPU、两者均空闲；httpx `iter_bytes` 记录每次读的到达时刻，
+同一时刻（< 2 ms）的读合并为一个爆发块。§7.2 用的四档文本（与基准工具缺省的 SQL
+题干不同，复现时经 `--text` 传入）：
+
+| 档 | 文本 |
+|---|---|
+| 短 | 第 1 题，共 3 题。 |
+| 中 | 请用一句话说明间隔重复为什么比集中复习更利于长期记忆。 |
+| 长 | 假设你在准备一场两周后的考试，手头有四十张卡片。请解释你会如何安排复习顺序，以及遇到总是记不住的卡片时应该怎么办。 |
+| 超长 | 假设你正在为一门持续十六周的课程设计复习计划。请先说明你会如何把四十张卡片分成若干组，再解释每一组应该在什么时间点复习、复习几次，以及当你发现某些卡片总是记不住时会怎样调整顺序。接着请比较两种做法的差别：一种是把所有复习集中在考试前一晚，另一种是把复习分散到两周里。最后请给出一个你可以从明天开始执行的具体安排，并说明你会用什么信号判断这个安排是否有效。 |
+
+复现（仓库根，WSL 或 Windows；`--cadence` 即本节的到达节奏测量，`--json` 入档）：
+
+```bash
+python3 tools/voice/voice_latency_bench.py --tts http://127.0.0.1:8011/v1 --asr "" --cadence --runs 6 --json
+python3 tools/voice/voice_latency_bench.py --asr "" --cadence --runs 6 --text "short=第 1 题，共 3 题。" --text "xlong=…"
+```
+
+入库工具在生产 bridge（上游缺省块长）上的同口径测量见 `measurements.json` 的
+`stream_cadence_hop_decision`。
+
+落地：桥接缺省改为恒定 2 s 块（`STREAM_HOP_TOKENS` / `STREAM_MAX_HOP_TOKENS` = 50/50）；
+Web 播放器攒够 2 s（或流结束）起播、按采样精确排期、以流尾结束标记判定「播完」；
+扬声器出声前的任何流式失败回落整段 WAV。决策全文见 `docs/ADR-002-voice-stack-upgrade.md`。
+
+## 8. Web 渐进播放真实浏览器验收（Chrome 158，真实 bridge 语音，零数据库写入）
+
+拓扑：本机起一个只服务本次验收的桩服务（127.0.0.1:8012）——登录 / 试卷 / VoiceSession
+全部在进程内存里按契约形状模拟，**只有语音是真的**（复用 `LocalCosyVoiceTtsProvider`
+直连生产 bridge 8011，线格式与 `voice.py` 的 `synthesize_stream` 一致）；Web 用仓库既有
+的验收同源拓扑构建（`NEXT_PUBLIC_API_BASE_URL=""` + `AIOS_ACCEPTANCE_API_PROXY`，
+`next start`），全程不碰主库。自动化 Chrome 显式
+`--autoplay-policy=document-user-activation-required`；经 CDP 在页面里包一层
+`fetch` / `AudioBufferSourceNode.start` / `HTMLMediaElement.play` 并逐帧采样 DOM 取时序。
+原始截图：`web-browser-preparing.png` / `web-browser-speaking.png` /
+`web-browser-autoplay-error.png` / `web-browser-forced-colors-focus.png`。
+
+| 检查 | 实测 |
+|---|---|
+| 首题自动朗读（点击试卷 → 客户端路由） | 129 ms `start_reading` → 132 ms 发流式请求 → 150 ms「正在准备题面语音…」→ 2798 ms 首块排期（AudioContext `running`）→ 2807 ms「正在朗读题面…」→ **真实播完才**发 `question_read`（6973 ms）→ 选项段同理 → `options_read`（11607 ms）→ 指示器消失。0 页面错误、0 console error，未走 WAV 回落 |
+| 首声延迟 | 当前生产块长（首块 1.36 s）下首声 2.88 s：攒够 2 s 要等第二块；恒定 2 s 块（§7.2）部署后首块即满足阈值，首声 ≈ 首块到达 + 80 ms |
+| 布局稳定 | 入场动效结束后，题面 top 在准备 / 朗读 / 消失全程恒 240.0 px；作答切题零位移 |
+| 「重复读题」按钮 | 朗读中 `aria-disabled="true"`，`disabled` 属性不出现，名称恒「重复读题」；鼠标连点 3 次只发 1 个请求，键盘 Enter ×3 同；焦点全程留在按钮上，读完后 `:focus-visible` 仍可见 |
+| 出声后截断（流无结束标记） | 69686 ms「朗读中」→ 71670 ms 报「语音流中断」，指示器清空、按钮恢复，零 `question_read` |
+| 流式 404 → 回落整段 WAV | 6 ms 内回落 `/synthesize`；WAV 到达即 `media.play`，「正在朗读题面…」与 `play()` 同一帧 |
+| 直接刷新（无用户手势） | AudioContext `suspended` → 1.5 s 有界等待 → 回落 WAV → `play()` 以 `NotAllowedError` 拒绝 → 明确报「音频播放失败」。修复前 `resume()` 的 promise 挂起到用户点击为止，界面会永久停在「正在准备」 |
+| 朗读失败后重试 | 状态框如实显示 `READING_QUESTION`，点一次「重复读题」即恢复（0 次 409）。修复前命令响应不回传，重试先撞 409 再重新对齐，要点两次 |
+| 强制颜色模式 | `focus-visible:ring-2` + `outline-none` 的 box-shadow 焦点环被系统抹掉 → 退回 `outline: 2px solid CanvasText`，Button 与 Input 均可见 |
+| 减少动效 | 指示器子树 0 个动画（静态图标 + 文字，不做持续动画） |
+
+未覆盖：Safari / Firefox 的 Web Audio 与自动播放策略；移动端浏览器的首声延迟。
