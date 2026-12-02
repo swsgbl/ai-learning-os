@@ -70,7 +70,7 @@
 
 ## 6. 未做 / 边界
 
-- App 端仍是整段 WAV 播放；Web 端已改渐进播放（§7）。
+- App 端与 Web 端均已渐进播放（Web 见 §7–8，App 见 §9）；鸿蒙端仍是整段 WAV。
 - ASR 未升级：运行时是 CPU 版 PyTorch（2.14.0+cpu）。候选见 ADR §后续。
   观察（单次，未做受控复现）：生产 funasr-server 闲置约一小时后的第一个请求耗时约 11 s
   （稳态 1.2 s）——ASR 侧同样存在冷启动，TTS 的预热思路应同样适用。
@@ -189,3 +189,46 @@ Web 播放器攒够 2 s（或流结束）起播、按采样精确排期、以流
 | 减少动效 | 指示器子树 0 个动画（静态图标 + 文字，不做持续动画） |
 
 未覆盖：Safari / Firefox 的 Web Audio 与自动播放策略；移动端浏览器的首声延迟。
+
+## 9. App 端真机验收（MGA-AL00 / Android 10，USB 调试，零数据库写入）
+
+拓扑与 §8 同款：debug 包（独立包名 `com.ailearningos.app.debug`）的 API 地址指向
+`http://127.0.0.1:8012/`，经 `adb reverse` 到本机桩服务（登录 / 试卷 / VoiceSession 在内存里
+按契约模拟，**语音是真的**：生产 bridge 8011）。坐标用 `uiautomator dump` 取；服务端视角看
+桩日志（带相对时间戳）；崩溃以 `logcat -b crash` 的 FATAL EXCEPTION 为准。掐点用设备侧
+`sleep T; input tap`（`input` 自身有约 0.5–1 s 启动延迟），按下时刻以服务端收到对应命令为准。
+
+### 9.1 真机发现并修复的缺陷（v0.5.4）：流式朗读中「停止」即闪退
+
+| 项 | 证据 |
+|---|---|
+| 现象 | v0.5.3（versionCode 19）流式朗读进行中点「打断」→ 立即闪退 |
+| 异常 | `android.os.NetworkOnMainThreadException`（crash 缓冲区 19:13:36，进程 `com.ailearningos.app.debug`）。完整栈：`android-barge-in-crash-v0.5.3.txt` |
+| 调用链 | `VoiceScreenKt$PlaybackControls$…invoke` → `VoiceViewModel.bargeIn` → `stopPlayback` → `AndroidWavPlaybackEngine.stop` → `StreamPlaybackSession.requestStop` → `HttpPcmStreamSource.close` → `OkHttpCall$ExceptionCatchingResponseBody.close` → `Http1ExchangeCodec$ChunkedSource.close` → `Util.discard` → `Util.skipAll` → `SocketInputStream.read` → `StrictMode$AndroidBlockGuardPolicy.onNetwork` |
+| 根因 | OkHttp 4.12 关闭未读完的 chunked 响应体时，先在**调用线程**读 socket 丢弃残余数据（`ChunkedSource.close` → `Util.discard`，上限 100 ms）。停止路径全部来自主线程（打断 / 暂停 / 重听 / 离开页面），而 `HttpPcmStreamSource.close()` 直接 `body.close()`。「200 但形态头不认识」的回落分支同样中招 |
+| 为什么单测没拦住 | `NetworkOnMainThreadException` 是 Android StrictMode 的行为；JVM 单测里 `body.close()` 只是阻塞 ≤ 100 ms。#520 的单测只到 fake 源 |
+| 修法 | 仓储持有 Retrofit `Call`（同步接口 + 可取消等待）；`close()` 只做 `Call.cancel()`（内存写 + 关 socket，任意线程可调、不阻塞），响应体收尾移到 IO 协程；非 2xx / 形态头不认识 → `call.cancel()` 再抛「未能开始」；`ViewModel.onCleared` 显式停播（只取消协程时，阻塞在等下一块的流要等它到达才让出） |
+| 回归护栏 | `VoiceRepositoryTest` 新增 7 例：fixture 用拦截器包住响应体源、记录它在哪个线程被关闭（充当 StrictMode 守卫），用 `EventListener.canceled` 计数取消。把 v0.5.3 的 `close()` 放回去 → 3 例失败；修复版 30/30 通过 |
+
+顺带澄清（反编译 Retrofit 2.11 / OkHttp 4.12 确认）：非 2xx 的响应体由 Retrofit 在 OkHttp
+调度线程上缓冲并关闭（`OkHttpCall.parseResponse`），调用方线程只拿到内存副本——「流式 404
+→ 回落整段」这条路在 v0.5.3 上本来就不会崩。
+
+### 9.2 修复版（v0.5.4 / versionCode 20）真机复测
+
+| 场景 | 服务端视角（桩日志） | 界面 | 崩溃 |
+|---|---|---|---|
+| 首题流式朗读（点「开始读题」） | 首块 1.7–2.3 s（含 adb reverse 新建连接的开销）；题面 3–4 块、带结束标记；`question_read` 在真实播完后才到；选项段同理 → `options_read` | 准备就绪 → 正在读题 → 正在读选项 → 等待作答 | 0 |
+| 朗读中点「打断」 | `barge_in: READING_QUESTION -> WAITING_ANSWER`，零 `question_read` | 等待作答 | 0 |
+| **流在途**点「打断」（选项段，请求后 +2.3 s，流 +2.4 s 才结束） | `barge_in: READING_OPTIONS -> WAITING_ANSWER` | 等待作答 | 0 |
+| **流在途**点「暂停」（请求后 +2.5 s） | `pause: READING_QUESTION -> READING_QUESTION` | 「已暂停」，按钮变「继续播报」 | 0 |
+| 续播 → **流在途**点「重听」（旧流被顶替） | 旧流取消；+4.6 s 新流请求；播完后 `question_read` | 正在读选项 | 0 |
+| **流在途**按返回键离开语音页（+2.3 s） | 零 `question_read`，会话停在 READING_QUESTION | 回到学习页 | 0 |
+| 服务端返回 200 但无 X-Audio-\* 头（桩注入） | 两段都先请求流式 → 取消 → `POST /synthesize`（WAV 230 KB / 131 KB）→ `question_read` / `options_read` | 等待作答 | 0 |
+| 服务端流被截断（首块后断开、无结束标记） | 零 `question_read` | 「播报失败：语音播报失败，可点击重试，或直接点选项作答」 | 0 |
+| 点「重试播报」 | 新流带结束标记 → `question_read` → 选项段 → `options_read` | 等待作答 | 0 |
+| 答题 → 确认 → 读下一题 | `answer_proposed` → `commit_confirmed` → `start_reading (q2)` → 题面 + 选项两段流 | 等待作答 | 0 |
+
+全程 `logcat -b crash` 的 FATAL EXCEPTION = 0。未覆盖：是否「立即静音」没有可听的客观量
+（未录音）；鸿蒙端；Release 包只做了启动与版本冒烟（上表是 debug 包，Release 包未登录生产
+账号，不在生产库留语音会话）。

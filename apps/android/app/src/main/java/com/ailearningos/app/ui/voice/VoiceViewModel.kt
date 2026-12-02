@@ -119,6 +119,12 @@ class VoiceViewModel(
         begin()
     }
 
+    /** 离开语音页：立即停掉在途播放。只取消协程不够——流式播放可能正阻塞在等下一个音频块
+     *  （等它到达才让出），已写进轨道的音频也会继续播完。stop 只做内存写与断开连接，可在主线程调 */
+    override fun onCleared() {
+        playback.stop()
+    }
+
     /** 进入/重试进入语音页（重入会取消在途 begin） */
     fun begin() {
         beginJob?.cancel()

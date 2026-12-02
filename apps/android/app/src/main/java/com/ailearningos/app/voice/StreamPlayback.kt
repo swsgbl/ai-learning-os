@@ -56,6 +56,9 @@ fun ttsStreamSampleRate(format: String?, channels: String?, sampleRate: String?)
  * PCM16LE / 单声道流的源。[read] 返回下一块**原始**字节（可能夹着流尾结束标记，
  * 由 [PcmStreamFramer] 剥离并校验），流结束返回 null；读失败抛异常。
  * [close] 释放底层连接并让阻塞中的 [read] 立即失败（停止路径依赖这一点），幂等。
+ *
+ * 线程契约：[close] 会被**主线程**调用（打断/暂停/重听/离开页面的停止路径）——实现只能在
+ * 调用线程上做内存写与关闭 socket，不得阻塞、不得读网络（Android 主线程读网络即闪退）。
  */
 interface PcmStreamSource : Closeable {
     val sampleRate: Int
