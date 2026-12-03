@@ -78,6 +78,24 @@ sealed interface VoiceUiState {
     data class Report(val value: VoiceReport) : VoiceUiState
 }
 
+/** 播报失败提示的固定后半句（「语音流中断」等音频引擎文案里也带着它） */
+internal const val ANNOUNCE_RETRY_HINT = "可点击重试，或直接点选项作答"
+internal const val ANNOUNCE_FAILED_MESSAGE = "语音播报失败，$ANNOUNCE_RETRY_HINT"
+
+/**
+ * 播报失败时给用户看的一句话。音频引擎与 API 的失败都自带面向用户的文案——有就用它，
+ * 用户才分得清是「网络没连上」「登录失效」还是「语音流中途断了」；其余未知异常用通用
+ * 文案，绝不把异常文本原样透出。
+ */
+internal fun announceFailureMessage(cause: Throwable): String {
+    val reason = when (cause) {
+        is AudioEngineException -> cause.userMessage
+        is AppError -> cause.userMessage
+        else -> null
+    } ?: return ANNOUNCE_FAILED_MESSAGE
+    return if (reason.contains(ANNOUNCE_RETRY_HINT)) reason else "$reason；$ANNOUNCE_RETRY_HINT"
+}
+
 /**
  * 语音陪练状态机（M12-03）。服务端权威语义：
  * - 状态/题面/已提交答案全部来自服务端响应（commands/intents/resume），
@@ -388,9 +406,9 @@ class VoiceViewModel(
             } catch (cancellation: CancellationException) {
                 updateLive { it.copy(playing = false) }
                 throw cancellation
-            } catch (_: Throwable) {
-                // TTS 合成或播放失败：如实显示可重试，不推进状态、不静默假装成功
-                updateLive { it.copy(playing = false, ttsError = "语音播报失败，可点击重试，或直接点选项作答") }
+            } catch (cause: Throwable) {
+                // TTS 合成或播放失败：如实显示具体原因（拿不到才用通用文案），不推进状态、不静默假装成功
+                updateLive { it.copy(playing = false, ttsError = announceFailureMessage(cause)) }
             }
         }
     }

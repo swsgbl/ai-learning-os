@@ -1,0 +1,14 @@
+12-03 01:00:38.236 I/AudioTrack-JNI(13862): AudioTrack_setup for usage=1 content=1 flags=0x0x800 tags=
+12-03 01:00:38.248 I/AudioFlinger(  691): createTrack() sessionId: 241
+12-03 01:00:38.249 I/AudioFlinger(  691): createTrack_l : sharedBuffer=0x0 requestframeCnt=24000 actualframeCnt=24000 format=0x1 mFormat=0x3 channelMask=0x1 sampleRate=24000 mSampleRate=48000 requestflags=0 actualflags=0 outputflags=0x2 requestnotificationFrameCount=0, notificationFrameCount=8000, hasFastMixer=0 pid=13862 tid=-1
+12-03 01:00:38.274 I/AudioFlinger(  691): start output session(241) pid(13862) 
+12-03 01:00:38.291 D/android.media.AudioTrack(13862): [HSM] AudioTrace play() uid: 10488, pid: 13862
+12-03 01:00:38.366 E/AudioFlinger(  691): writing blocked, write to hal costs: 69ms
+12-03 01:00:42.453 W/AudioTrackShared(  691): tallyUnderrunFrames( 96) at uf = 96, bump mUnderrunCount = 1 for Id(83)
+12-03 01:00:42.471 D/AudioTrack(13862): stop(46): called with 98304 frames delivered
+12-03 01:00:42.472 D/android.media.AudioTrack(13862): [HSM] AudioTrace stop() uid: 10488, pid: 13862
+12-03 01:00:45.719 I/AudioTrack-JNI(13862): AudioTrack_setup for usage=1 content=1 flags=0x0x800 tags=
+12-03 01:00:45.774 D/android.media.AudioTrack(13862): [HSM] AudioTrace play() uid: 10488, pid: 13862
+12-03 01:00:51.379 W/AudioTrackShared(  691): tallyUnderrunFrames(388) at uf = 388, bump mUnderrunCount = 1 for Id(84)
+12-03 01:00:51.387 D/AudioTrack(13862): stop(47): called with 133052 frames delivered
+12-03 01:00:51.389 D/android.media.AudioTrack(13862): [HSM] AudioTrace stop() uid: 10488, pid: 13862
