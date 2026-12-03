@@ -5,6 +5,7 @@ import java.io.IOException
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.android.application)
@@ -191,10 +192,14 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-        // JVM 单测里用 suspend 函数断言状态迁移时屏蔽假警告
-        freeCompilerArgs += listOf("-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi")
+    // compilerOptions DSL：Kotlin 2.4 起 kotlinOptions（jvmTarget: String / freeCompilerArgs: +=）
+    // 在构建脚本里直接报错（Dependabot #493 的 CI 实测），2.0.21 两套都能用，先迁过来
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_17)
+            // JVM 单测里用 suspend 函数断言状态迁移时屏蔽假警告
+            freeCompilerArgs.add("-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi")
+        }
     }
 
     buildFeatures {
