@@ -1,0 +1,100 @@
+{
+ "tts_endpoint": "http://127.0.0.1:8011/v1",
+ "model": "Fun-CosyVoice3-0.5B-2512",
+ "runs": 3,
+ "tts": {
+  "short": {
+   "chars": 30,
+   "whole_ms": 3846,
+   "audio_s": 7.2,
+   "whole_rtf": 0.53,
+   "stream_first_byte_ms": 2269,
+   "stream_total_ms": 4360,
+   "stream_cadence": {
+    "required_lead_ms_max": -791.0,
+    "required_lead_ms_median": -1001.0,
+    "bursts_s_run1": [
+     2.36,
+     2.0,
+     1.52
+    ],
+    "gaps_ms_run1": [
+     1359,
+     802
+    ]
+   }
+  },
+  "medium": {
+   "chars": 65,
+   "whole_ms": 7917,
+   "audio_s": 14.92,
+   "whole_rtf": 0.53,
+   "stream_first_byte_ms": 2086,
+   "stream_total_ms": 10122,
+   "stream_cadence": {
+    "required_lead_ms_max": -779.0,
+    "required_lead_ms_median": -788.0,
+    "bursts_s_run1": [
+     2.36,
+     2.0,
+     2.0,
+     2.0,
+     2.0,
+     2.0,
+     2.0,
+     0.52
+    ],
+    "gaps_ms_run1": [
+     1572,
+     1385,
+     1292,
+     1522,
+     1411,
+     1408,
+     645
+    ]
+   }
+  },
+  "long": {
+   "chars": 92,
+   "whole_ms": 10264,
+   "audio_s": 15.32,
+   "whole_rtf": 0.67,
+   "stream_first_byte_ms": 2134,
+   "stream_total_ms": 11699,
+   "stream_cadence": {
+    "required_lead_ms_max": -899.0,
+    "required_lead_ms_median": -939.0,
+    "bursts_s_run1": [
+     2.36,
+     2.0,
+     2.0,
+     2.0,
+     2.0,
+     2.0,
+     0.92,
+     2.36,
+     2.0,
+     0.36
+    ],
+    "gaps_ms_run1": [
+     1461,
+     1413,
+     1514,
+     1493,
+     1538,
+     757,
+     2002,
+     1062,
+     402
+    ]
+   }
+  }
+ },
+ "asr": {},
+ "texts": {
+  "short": "请听题：下列关于 SELECT 语句的说法，哪一项是正确的？",
+  "medium": "请听题。查询订单表中金额大于一千元的所有订单，并按金额从高到低排列，应该使用哪一条 SQL 语句？请从四个选项中选择一个正确答案。",
+  "long": "请听题。第一小题：GROUP BY 子句的作用是什么？第二小题：HAVING 与 WHERE 的区别是什么？第三小题：JOIN 有哪几种类型？请依次作答，每题作答后有五秒钟的思考时间。"
+ }
+}
