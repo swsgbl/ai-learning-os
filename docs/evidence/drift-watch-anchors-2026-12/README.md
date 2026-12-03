@@ -71,3 +71,35 @@ web 镜像 `m22-production-v1` 的公网验证：`https://ndtool.cn/aios` 200；
 - **告警从未接通**：`drift=true` 目前只落盘，没有任何通知路径。
 - **镜像不带来源标签**：api 镜像里 `VERSION` 恒为 `0.1.0`，没有 git sha；锚点与源码提交之间
   只能靠构建时间对齐。建议构建时写入 `GIT_SHA` / 版本号，锚点证据才能直接指向提交。
+
+## 6. 第二次同步（2026-12-03）：api 切到 `m23-production-v1`
+
+合并 #527（许可证读取支持 PEP 639）与 #529（依赖批量升级）后重建 api 镜像并切换生产。web 没有重建，
+锚点不变。
+
+| 服务 | tag | image ID | 构建时间（CST） | 来源 |
+|---|---|---|---|---|
+| api | `aios/api:m23-production-v1` | `sha256:a24c24328cac6e398bcaad48b76827ef7b452c5ee6264b46ff3c4b944c3bcc40` | 2026-12-03 23:32:57 | main `074103d6`，逐文件比对见下 |
+| web | `aios/web:m22-production-v1` | `sha256:7c1e9f4d984255ded16475baa36648569eceb4febb48efbb8906e541bfc8a26b` | 2026-12-02 23:15:25 | 不变，见 §3 |
+
+这次的来源证据不靠构建时间：把**运行中容器**里的 `app/` 全部文件与 `requirements.txt`（共 198 个，
+去掉 CR 后逐个算 SHA-256）与提交 `074103d6` 对象库里的 blob 比对——**198 / 198 一致**，容器里没有多出的
+文件，提交里也没有缺的文件。§5 第 3 条（镜像不带来源标签）仍然成立，只是这一次用比对补上了。
+
+切换与验证（`docs/PUBLIC_EDGE_DEPLOYMENT.md` §8）：
+
+- **切换**：先备份 `infra/env.production-recovery`，只改 `AIOS_IMAGE_TAG` 一行（m21 → m23）。
+  `production_recovery.py` 要求这个 pin 与运行容器一致，所以两者必须同一次改。回滚 = 把这一行改回
+  `m21-production-v1` 再 `up -d`（m21 镜像仍在本机）。
+- **健康**：从 `up -d` 发出到容器 healthy 共 32 秒（当时计时）。日志佐证：容器启动 1.7 秒后
+  `Application startup complete`，5.3 秒时第一次 `/health` 200。其余 6 个容器未受影响（切换后仍是
+  10 小时连续运行、healthy）；本地 `/health`、`/api/v1/version`（0.1.0，与 `VERSION` 一致）、
+  `/api/v1/auth/status` 均 200，启动日志无错误。
+- **公网**（经 VPS）：`https://ndtool.cn/aios/health`、`/aios/api/v1/version`、`/aios/api/v1/auth/status`、
+  `/aios/login` 均 200。
+- **许可证**：容器内用仓库自己的工具算，声明依赖 20 个、UNKNOWN **0** 个（m21 镜像是 7 个，
+  见 `docs/evidence/license-report-pep639-2026-12/README.md`）。
+- **切换后立即跑一次 drift-watch（旧锚点）**：`drift-watch-20261203-153453`，drift=**true**，pass=26 fail=2，
+  原因只有 `image-tag-mismatch:api`、`image-digest-mismatch:api`——有意切换的形状，七服务健康检查全过。
+- **新锚点（本分支）对同一生产状态只读运行**：`drift-watch-20261203-154240`，drift=**false**，pass=28 fail=0，
+  退出码 0。合并后从主检出再跑一次确认（§8 第三步）。

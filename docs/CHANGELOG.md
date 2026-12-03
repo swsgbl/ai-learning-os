@@ -1,3 +1,14 @@
+## 生产 —— api 镜像切到 `m23-production-v1`，drift-watch 锚点同步
+
+- **做了什么**：合并 #527（许可证读取支持 PEP 639）与 #529（依赖批量升级）后重建 api 镜像并切换生产
+  （只改 `AIOS_IMAGE_TAG` 一行，web 未重建）。镜像与提交的对应关系这次有直接证据：运行中容器里的 198 个
+  源文件（`app/` 全部 + `requirements.txt`）与 main `074103d6` 逐个比对，全部一致。
+- **结果**：api 容器 32 秒内 healthy（启动 1.7 秒后应用就绪），其余容器未受影响；本地与公网的健康 /
+  版本 / 登录状态端点均 200；容器内许可证 UNKNOWN 从 7/20 降到 **0/20**。切换后按流程立即跑一次
+  drift-watch：drift=true、pass=26 fail=2，且只有 api 的 tag / digest 两条——有意切换的形状。
+- **本 PR**：把 `EXPECTED_ANCHORS` 的 api 锚点、批次标签与 ops README 同步到 m23；合并后复跑确认
+  `drift=false`。证据见 `docs/evidence/drift-watch-anchors-2026-12/README.md` §6。
+
 ## 语音 —— 实测记录：只缩短 TTS 首块不采用
 
 - **做了什么**：想验证「首块从 2 s 缩到约 1.4 s、之后仍是 2 s」能不能把首声压进 1.5 s。在 8021 端口起
