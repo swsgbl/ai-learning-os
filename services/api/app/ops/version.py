@@ -2,10 +2,12 @@
 
 VERSION 文件（仓库根）是唯一版本真相源；web package.json 的 version 与
 CHANGELOG 顶部条目由测试守卫与之同步。git commit 与 alembic revision
-由调用方按需查询（端点不 spawn 子进程，CLI 查真实状态）。
+由调用方按需查询（端点不查 alembic；git commit 优先读镜像构建期注入的
+``AIOS_GIT_COMMIT``，只有没注入时才在仓库里 spawn git——CLI 查真实状态）。
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -79,8 +81,20 @@ def read_version() -> str:
     return text
 
 
+_ENV_GIT_COMMIT = "AIOS_GIT_COMMIT"
+_SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{7}")
+
+
 def git_commit(repo_root: Path | None = None) -> str | None:
-    """当前 git commit 短 hash；非 git 环境（如容器内无 .git）如实 None。"""
+    """当前 git commit 短 hash（7 位）；拿不到如实 None。
+
+    优先读构建期注入的 ``AIOS_GIT_COMMIT``（Dockerfile 的 ``ARG GIT_SHA``）：镜像不带
+    ``.git``，这是容器里唯一能对应到源码提交的来源。值不是 7 位或 40 位十六进制就当
+    没设（未传构建参数时的默认值 ``unknown`` 即此情形），回落到仓库内 ``git rev-parse``。
+    """
+    injected = os.environ.get(_ENV_GIT_COMMIT, "").strip().lower()
+    if _SHA_RE.fullmatch(injected):
+        return injected[:7]
     root = repo_root or REPO_ROOT
     try:
         proc = subprocess.run(

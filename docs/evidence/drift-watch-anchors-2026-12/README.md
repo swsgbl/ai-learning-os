@@ -71,6 +71,8 @@ web 镜像 `m22-production-v1` 的公网验证：`https://ndtool.cn/aios` 200；
 - **告警从未接通**：`drift=true` 目前只落盘，没有任何通知路径。
 - **镜像不带来源标签**：api 镜像里 `VERSION` 恒为 `0.1.0`，没有 git sha；锚点与源码提交之间
   只能靠构建时间对齐。建议构建时写入 `GIT_SHA` / 版本号，锚点证据才能直接指向提交。
+  **2026-12-04 已处理（仅 api）**：Dockerfile 加了构建参数 `GIT_SHA`，`/api/v1/version` 与镜像标签
+  `org.opencontainers.image.revision` 都直接报出提交；web 镜像与锚点校验尚未跟进。
 
 ## 6. 第二次同步（2026-12-03）：api 切到 `m23-production-v1`
 
