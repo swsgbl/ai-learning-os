@@ -2,7 +2,9 @@
 
 四区段语义（验收：输出依赖、模型、内容源和派生对象的授权清单）：
 - dependencies：API requirements 声明的包经 importlib.metadata 读运行环境的
-  真实 version/license 元数据；元数据缺失一律 UNKNOWN——不猜测不虚报。
+  真实 version/license 元数据：优先 PEP 639 的 License-Expression（须是结构合法的
+  SPDX 表达式），其次 License 字段，再退到 License 分类器；都没有一律 UNKNOWN——
+  不猜测不虚报。
   web 侧读 package.json 依赖声明 + node_modules 实际安装的 license
   （node_modules 缺失时如实标注未核实，不冒充已核实）。
 - models：Settings 槽位的选型记录（None -> not_configured）；本地实现
@@ -38,8 +40,48 @@ def parse_requirements(text: str) -> list[str]:
     return names
 
 
+# SPDX 表达式的记号：括号，或由字母/数字/._+- 组成的标识符；其余非空白字符单独成记号以便判非法
+_SPDX_TOKEN = re.compile(r"\(|\)|[A-Za-z0-9.\-+]+|(\S)")
+_SPDX_OPERATORS = frozenset({"AND", "OR", "WITH"})
+
+
+def _is_spdx_expression(text: str) -> bool:
+    """是否为结构合法的 SPDX 表达式：标识符与 AND/OR/WITH/括号按语法排列，且首尾与括号配对正确。
+
+    自由文本（「see LICENSE file」「Dual licensed」）不算——打包工具把说明文字写进
+    License-Expression 时按未声明处理，回落到旧字段，不把说明文字当成许可证上报。
+    """
+    depth, expect_id = 0, True
+    for match in _SPDX_TOKEN.finditer(text):
+        token = match.group(0)
+        if match.group(1):
+            return False
+        if token == "(":
+            if not expect_id:
+                return False
+            depth += 1
+        elif token == ")":
+            if expect_id or depth == 0:
+                return False
+            depth -= 1
+        elif token.upper() in _SPDX_OPERATORS:
+            if expect_id:
+                return False
+            expect_id = True
+        else:
+            if not expect_id:
+                return False
+            expect_id = False
+    return not expect_id and depth == 0
+
+
 def _dist_license(dist) -> str:
     meta = dist.metadata
+    # PEP 639：License-Expression 是机器可读的权威字段；新打包工具只发它、不再发分类器
+    # （fastapi 0.165 起、pydantic/sqlalchemy/asyncpg/alembic/livekit/pyjwt 早已如此）
+    expression = " ".join((meta.get("License-Expression") or "").split())
+    if expression and _is_spdx_expression(expression):
+        return expression
     lic = (meta.get("License") or "").strip()
     if lic:
         return lic.splitlines()[0].strip()

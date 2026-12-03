@@ -1,3 +1,21 @@
+## 合规 —— 修复：许可证报告把 7/20 的 API 依赖记成 UNKNOWN
+
+- **发现**：Dependabot 的 fastapi 升级（#488）被 `test_license_report` 挡下——`license_of("fastapi")` 返回
+  UNKNOWN。追下去不是 fastapi 的问题：0.165 起它改用 PEP 639 的 `License-Expression: MIT` 发布、去掉了
+  `License ::` 分类器，而工具只读 `License` 字段和分类器。
+- **影响早就在生产**：pydantic、sqlalchemy、asyncpg、alembic、livekit-api、livekit、pyjwt 同样只发
+  `License-Expression`。在生产的 api 容器里逐包核对元数据（不连数据库）：`/api/v1/license/report`
+  对 20 个声明依赖里的 **7 个返回 UNKNOWN**，从 M7-04 上线起一直如此。原测试只断言 fastapi 一个包，
+  其余把 UNKNOWN 当「如实标注」放过。
+- **修复**：`_dist_license` 优先读 `License-Expression`（折行还原成单行），且只接受结构合法的 SPDX
+  表达式——标识符与 AND/OR/WITH/括号按语法排列、括号配平、不含约定之外的字符；自由文本（「see LICENSE
+  file」）不算，回落到旧字段。副作用：读到的 SPDX 表达式取代原先较粗的分类器文案（`BSD License` →
+  `BSD-3-Clause`，`Apache Software License` → `Apache-2.0`）。
+- **测试**：+37（46 = 9 + 37）——合法性判断 31 例、裸 dist-info 元数据三种情形（只有表达式 / 表达式优先
+  且折行 / 非法表达式回落到旧字段），以及**新门禁：声明的依赖许可证必须全部读得到**（修复前本地 6/20、
+  生产 7/20 是 UNKNOWN，修复后 0）。突变检查 8 项全部检出；第一轮有一项存活（非法字符出现在标识符位置
+  时没有反例），补了 4 个反例后检出。
+
 ## Android —— 播报失败时显示具体原因（不发版，随下个版本）
 
 - **问题**：语音陪练里播报失败一律显示「语音播报失败，可点击重试，或直接点选项作答」——网络没连上、登录失效、
