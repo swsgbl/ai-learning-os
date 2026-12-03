@@ -1,6 +1,13 @@
 FROM python:3.12-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
+# 源码提交在构建期注入：--build-arg GIT_SHA=$(git rev-parse HEAD)。镜像不带 .git，
+# GET /api/v1/version 的 git_commit 与 OCI revision 标签都从这里读；未传时如实 unknown
+# （/version 回落 not_available，不虚报）。
+ARG GIT_SHA=unknown
+LABEL org.opencontainers.image.revision=${GIT_SHA}
+
+ENV AIOS_GIT_COMMIT=${GIT_SHA} \
+    PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app

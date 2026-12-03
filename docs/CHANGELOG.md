@@ -1,3 +1,16 @@
+## 运维 —— API 镜像带源码提交：`/api/v1/version` 不再是 `not_available`
+
+- **问题**：镜像不带 `.git`，`git_commit` 只能在容器里问 git，结果恒为 `not_available`。镜像对应哪个
+  提交只能靠构建时间，或像 m23 那次逐文件比对 198 个文件。
+- **改动**：Dockerfile 新增构建参数 `GIT_SHA`，写进环境变量 `AIOS_GIT_COMMIT`（`/api/v1/version`
+  优先读它，取前 7 位）和镜像标签 `org.opencontainers.image.revision`。注入值不是 7 位 / 40 位
+  十六进制就当没设，回落到原有逻辑——未传参数时照旧 `not_available`，不虚报；源码检出里的行为不变。
+- **流程**：`docs/PUBLIC_EDGE_DEPLOYMENT.md` §8 写明生产构建必须带
+  `--build-arg GIT_SHA=$(git rev-parse HEAD)`，以及切换后两处的核对命令。
+- **测试**：+12——注入优先与截断、8 种非法注入值被忽略、未注入时读仓库、`/version` 端点、
+  Dockerfile 与运维手册的契约。
+- **不在本 PR**：Web 镜像还没有这个参数；drift-watch 锚点也还没把提交纳入校验。
+
 ## 生产 —— api 镜像切到 `m23-production-v1`，drift-watch 锚点同步
 
 - **做了什么**：合并 #527（许可证读取支持 PEP 639）与 #529（依赖批量升级）后重建 api 镜像并切换生产

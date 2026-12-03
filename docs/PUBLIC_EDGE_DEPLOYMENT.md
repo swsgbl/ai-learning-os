@@ -856,6 +856,19 @@ docker compose -f infra/docker-compose.yml --profile local up -d --build
 # 验证：https://api.example.com/health 200；Web 首页可登录；跨源 cookie 生效
 ```
 
+**API 镜像必须带源码提交（2026-12-04 补）**：镜像不带 `.git`，`GET /api/v1/version` 的
+`git_commit` 与镜像标签 `org.opencontainers.image.revision` 都来自构建参数 `GIT_SHA`；
+不带就只能是 `not_available`，镜像对应哪个提交只能靠构建时间或逐文件比对去对
+（`docs/evidence/drift-watch-anchors-2026-12/README.md` §5、§6）。
+
+```bash
+# 家机：从主检出构建（先 git status 确认要打包的目录没有未提交改动）
+docker build -f services/api/Dockerfile -t aios/api:<tag> --build-arg GIT_SHA=$(git rev-parse HEAD) .
+# 切换后核对：两处都应等于构建提交
+curl -s http://127.0.0.1:8000/api/v1/version          # "git_commit": "<前 7 位>"
+docker image inspect aios/api:<tag> --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
+```
+
 **镜像切换后同步 drift-watch 锚点（必须；2026-12-02 补）**：
 `tools/ops/production_drift_watch.py` 每 15 分钟只读校验「生产在跑镜像 ==
 `EXPECTED_ANCHORS` 常量」。锚点是**有意切换后的已批准事实**，不是历史纪念——切换后

@@ -20,6 +20,7 @@ Five facets:
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -80,6 +81,76 @@ def test_build_version_info_honest_degradation() -> None:
     info = build_version_info(git=None, alembic={})
     assert info["git_commit"] == "not_available"
     assert info["alembic_current"] == "not_available"
+
+
+def test_git_commit_prefers_build_time_sha(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """构建期注入的 AIOS_GIT_COMMIT 优先（镜像不带 .git）：40 位取前 7 位，7 位原样。"""
+    from app.ops.version import git_commit
+
+    monkeypatch.setenv("AIOS_GIT_COMMIT", "1e9212bb4247a0f7ab9920a5a7ab855fe968f4ac")
+    assert git_commit(repo_root=tmp_path) == "1e9212b"
+    monkeypatch.setenv("AIOS_GIT_COMMIT", "  AbCdEf0 ")
+    assert git_commit(repo_root=tmp_path) == "abcdef0"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "unknown",
+        "123456",
+        "12345678",
+        "zzzzzzz",
+        "1234567;id",
+        "1234567\n890",
+        "１２３４５６７",
+    ],
+)
+def test_git_commit_ignores_malformed_build_time_sha(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, value: str
+) -> None:
+    """注入值不是 7 位 / 40 位十六进制 → 当没设，回落到 git（tmp_path 不是仓库 → None）。"""
+    from app.ops.version import git_commit
+
+    monkeypatch.setenv("AIOS_GIT_COMMIT", value)
+    assert git_commit(repo_root=tmp_path) is None
+
+
+def test_git_commit_without_injection_reads_repository(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """没注入时行为不变：在仓库里问 git（本仓库根 → 7 位十六进制）。"""
+    from app.ops.version import git_commit
+
+    monkeypatch.delenv("AIOS_GIT_COMMIT", raising=False)
+    value = git_commit(repo_root=REPO_ROOT)
+    assert value is not None and re.fullmatch(r"[0-9a-f]{7,}", value), value
+
+
+def test_version_endpoint_reports_build_time_sha(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """/version 的 git_commit 等于构建期注入值（容器里没有 git 也能报）。"""
+    monkeypatch.setenv("AIOS_GIT_COMMIT", "0" * 40)
+    with TestClient(create_app(SQLITE_URL)) as client:
+        body = client.get("/api/v1/version").json()
+    assert body["git_commit"] == "0000000"
+
+
+def test_api_image_carries_source_commit() -> None:
+    """镜像带来源：Dockerfile 把 GIT_SHA 构建参数写进环境变量与 OCI 标签；运维手册写明构建命令。"""
+    dockerfile = (REPO_ROOT / "services" / "api" / "Dockerfile").read_text(
+        encoding="utf-8"
+    )
+    assert "ARG GIT_SHA=unknown" in dockerfile
+    assert "AIOS_GIT_COMMIT=${GIT_SHA}" in dockerfile
+    assert "org.opencontainers.image.revision=${GIT_SHA}" in dockerfile
+    runbook = (REPO_ROOT / "docs" / "PUBLIC_EDGE_DEPLOYMENT.md").read_text(
+        encoding="utf-8"
+    )
+    assert "--build-arg GIT_SHA=$(git rev-parse HEAD)" in runbook
 
 
 class _Args:
