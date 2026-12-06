@@ -37,9 +37,10 @@
 - **结果**：7 个容器 healthy；日志轮转 7 / 7；本机与公网端点正常；`/api/v1/version` → `e895db7`；
   错题本接口未登录 401；真实浏览器匿名抽查公网站点（1280 与 390 宽）通过。
 - **drift-watch 锚点同步**：`EXPECTED_ANCHORS`、`ANCHOR_RELEASE_LABEL`、ops README。旧锚点 pass=24 fail=4
-  （只有 api 与 web 的 tag / digest 不符），新锚点 pass=28 fail=0。
+  （只有 api 与 web 的 tag / digest 不符），新锚点 pass=28 fail=0；合并后从主检出复跑 drift=false，
+  计划任务随后的三份报告（`121502` / `123002` / `124502`）也都是 drift=false。
 - **教训**：整体重建前应核对每个服务要绑定的宿主地址还在不在本机——这次没做，是中断的直接原因。
-  后续给恢复预检加一项检查。
+  已补，见上一条。
 - **证据**：`docs/evidence/drift-watch-anchors-2026-12/README.md` §8。
 
 ## 内容 —— K12 开放课程来源逐项核验；参考对标差距分析与更正后的工具清单
