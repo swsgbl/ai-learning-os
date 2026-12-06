@@ -13,6 +13,7 @@ import itertools
 import sys
 import unicodedata
 import wave
+from difflib import SequenceMatcher
 
 #: 相邻样本跳变超过这个幅度（16 位满量程 32768）算「乱跳」。24 kHz 下的语音很平滑：
 #: 实测正常朗读的乱跳占比是 0.00%–0.14%；16 位样本高低字节错位后是 61%
@@ -71,7 +72,28 @@ def _comparable(text: str) -> str:
     )
 
 
-def transcript_matches(expected: str, transcript: str) -> bool:
-    """听写里能找到输入文本（忽略大小写、空白与标点）就算对得上；期望文本为空不算（防空过）。"""
+#: 听写与输入文本的相似度下限（字符级，按去掉大小写、空白与标点之后的文本算）。
+#: 实测：字节错位的音频听写出来是残句，0.67 / 0.77；正常朗读逐字一致（1.00），
+#: 偶尔听错一两个字也在 0.93 以上
+TRANSCRIPT_SIMILARITY_LIMIT = 0.9
+
+
+def transcript_similarity(expected: str, transcript: str) -> float:
+    """听写与输入文本有多像（0–1）；期望文本为空记 0（防空过）。"""
     wanted = _comparable(expected)
-    return bool(wanted) and wanted in _comparable(transcript)
+    if not wanted:
+        return 0.0
+    return SequenceMatcher(None, wanted, _comparable(transcript), autojunk=False).ratio()
+
+
+def transcript_matches(expected: str, transcript: str) -> bool:
+    """听写与输入文本对得上：听写里能找到输入文本，或者两者足够像（都忽略大小写、空白与标点）。
+
+    听写偶尔听错一两个字不算失败；字节错位的音频听出来的残句（缺字、多字）对不上。
+    期望文本为空不算（防空过）。
+    """
+    wanted = _comparable(expected)
+    return bool(wanted) and (
+        wanted in _comparable(transcript)
+        or transcript_similarity(wanted, transcript) >= TRANSCRIPT_SIMILARITY_LIMIT
+    )

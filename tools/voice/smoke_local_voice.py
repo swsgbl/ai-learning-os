@@ -73,7 +73,10 @@ from app.voice.providers import (
 TAG = "[smoke-local-voice]"
 #: 官方中文样例（FunAudioLLM/CosyVoice 仓库 asset；与 TTS zero-shot prompt 同源）
 DEFAULT_SAMPLE_URL = "https://raw.githubusercontent.com/FunAudioLLM/CosyVoice/main/asset/zero_shot_prompt.wav"
-DEFAULT_SMOKE_TEXT = "AI Learning OS 本地语音链路冒烟检查。"
+#: 纯中文短句：本地 ASR 对它的听写稳定（镜像冒烟与现网验证里合成并听写了 10 次，全部对得上）。
+#: 此前用的「AI Learning OS 本地语音链路冒烟检查。」里夹着英文，听写有时把那几个字母
+#: 听成别的词（相似度 0.57），冒烟会时过时不过
+DEFAULT_SMOKE_TEXT = "二分查找在一个已排序数组的平均时间复杂度是对数。"
 
 
 def _say(message: str) -> None:

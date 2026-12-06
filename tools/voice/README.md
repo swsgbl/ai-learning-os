@@ -338,13 +338,16 @@ powershell -ExecutionPolicy Bypass -File tools\voice\run_api_tests.ps1
 - ASR：`/health` → 转写非空（设 `ASR_SMOKE_EXPECTED_TEXT` 时 casefold 包含）
   → 输出 latency/置信度/文本结果；
 - TTS 整段：`/health` → 响应非空且 RIFF/WAV（请求 `response_format=wav`）→
-  字节流像语音 → 听写里能找到输入文本；
+  字节流像语音 → 听写与输入文本对得上；
 - TTS 流式（App 与网页实际走的通道）：每块偶数长度（完整的 16 位样本）→
-  字节流像语音 → 听写里能找到输入文本。
+  字节流像语音 → 听写与输入文本对得上。
 
 「合成 → ASR 听写 → 与输入文本比对」查的是读出来的是不是这句话，不只是接口通、有字节。
 2026-12-07 之前流式朗读在真机上一直是沙沙的噪音，这支冒烟没拦住——它当时只查整段 WAV 的
 RIFF 头和非空。「像语音」的判据是相邻样本不乱跳（`app/voice/audio_checks.py`）。
+「对得上」= 听写里能找到输入文本，或与它足够像（相似度 ≥ 0.9）：听错一两个字不算失败，
+字节错位的音频听出来的残句（实测 0.67 / 0.77）算失败。默认合成文本是一句纯中文
+（`DEFAULT_SMOKE_TEXT`）——夹英文的那句听写不稳，曾让冒烟时过时不过。
 
 默认下载官方中文样例（FunAudioLLM/CosyVoice 仓库 `asset/zero_shot_prompt.wav`）
 到 `artifacts/voice/smoke/`；离线时用 `ASR_SMOKE_AUDIO=<本地 wav 路径>` 指定。
