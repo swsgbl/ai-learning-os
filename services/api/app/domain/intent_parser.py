@@ -160,7 +160,11 @@ def _answer_intent(intent: str, match: re.Match, text: str) -> ParsedIntent:
 
 
 def ordinal_to_letter(ordinal: int, option_count: int) -> str | None:
-    """序号 → 选项字母（1-based，A 起）；超出选项数返回 None（由上游澄清）。"""
+    """序号 → 字母（1-based，A 起）；超出选项数返回 None。
+
+    只适合选项键是 A 起的连续字母的题。口述作答落到哪个选项由 answer_normalizer.normalize_answer
+    按题目的选项键决定（判断题的键是 T / F）——语音路由不再用这个函数。
+    """
     if ordinal < 1 or ordinal > option_count:
         return None
     return chr(ord("A") + ordinal - 1)
