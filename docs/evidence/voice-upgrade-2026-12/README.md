@@ -4,6 +4,8 @@
 > 实测。方法：WSL 内用标准库 urllib 对 127.0.0.1 端点计时，预热一次后取 4 次中位数；
 > 升级后的桥接跑在临时端口 18011，基线取自生产桥接 8011。原始数字见
 > `measurements.json`。决策见 `docs/ADR-002-voice-stack-upgrade.md`。
+> 2026-12-06 补：STT 引擎对比评估（Fun-ASR-Nano GPU vs SenseVoice CPU）见 §10；
+> §2 表里 ASR 两列当时测错了模型，更正也在 §10。
 
 ## 1. 先修的是一个生产故障：本机语音栈一直没在运行
 
@@ -25,6 +27,11 @@
 | 短（一道选择题） | 30 | 6.40 s | **3431 ms** | 0.54 | 1185 ms（5.6 s 音频） | 0.21 |
 | 中 | 65 | 16.12 s | **7368 ms** | 0.46 | 2815 ms（13.0 s） | 0.22 |
 | 长 | 92 | 16.08 s | **9345 ms** | 0.58 | 3315 ms（17.9 s） | 0.18 |
+
+**更正（2026-12-06）：上表 ASR 两列测的不是 SenseVoice。** 当时基准工具的转写请求不带 `model`，
+服务端一律按 Fun-ASR-Nano 处理（§10.3），所以那三个数字是 Fun-ASR-Nano 跑在 CPU 上的速度
+（今天实测它的 RTF 也是 0.2 左右）。SenseVoice 的真实数字是 176 / 332 / 393 ms（RTF 0.02–0.03），
+快 7–8 倍——见 §10.1。TTS 各列不受影响（合成请求一直显式带模型）。
 
 结论：TTS 延迟随音频时长线性增长（用户等整段合成完）；文档里的公网 p50 3.17 s 与本机
 稳态 3.4 s 一致——瓶颈在合成路径，不在网络。
@@ -75,6 +82,10 @@
 - ASR 未升级：运行时是 CPU 版 PyTorch（2.14.0+cpu）。候选见 ADR §后续。
   观察（单次，未做受控复现）：生产 funasr-server 闲置约一小时后的第一个请求耗时约 11 s
   （稳态 1.2 s）——ASR 侧同样存在冷启动，TTS 的预热思路应同样适用。
+  （2026-12-06 更正：「稳态 1.2 s」是 Fun-ASR-Nano 跑在 CPU 上的速度——当时单元预加载的是它，
+  基准工具的请求又不带 `model`（§10.3）；SenseVoice 的稳态是 0.15–0.4 s。11 s 的首请求之后
+  没有再复现，原因未查明。SenseVoice 的预热已于 12-03 落地，见 `asr-cold-start-2026-12/README.md`；
+  引擎对比见 §10。）
 - 剩余首包的构成：语言模型首 token 约 0.4–0.5 s + 首块语音 token 约 1.0–1.4 s + 声学
   模型约 0.2–0.3 s。再往下需要更快的语言模型推理（vLLM 后端）或 fp16（音质未评估）。
 - 总合成速度 RTF≈0.5–0.6 对这颗 GPU 偏慢，瓶颈在语言模型解码（42–46 token/s）。
@@ -252,3 +263,106 @@ Web 播放器攒够 2 s（或流结束）起播、按采样精确排期、以流
 全程 `logcat -b crash` 的 FATAL EXCEPTION = 0。未覆盖：是否「立即静音」没有可听的客观量
 （未录音）；鸿蒙端；Release 包只做了启动与版本冒烟（上表是 debug 包，Release 包未登录生产
 账号，不在生产库留语音会话）。
+
+## 10. STT 引擎对比：Fun-ASR-Nano（GPU）vs SenseVoice（CPU）——不换（2026-12-06）
+
+ADR-002「后续」第 2 条要求 STT 换引擎前先 A/B，本节回答它。工具 `tools/voice/stt_compare_eval.py`
+（入库；纯函数与请求形状见 `tests/ops/test_stt_compare_eval.py`）；原始数据在 `stt-eval-2026-12-06/`
+（`report.md` / `results.json` / `manifest.json`）。
+
+### 10.1 结果
+
+方法：25 句学习场景里的真实说法（短句 6 / 长句 7 / 数字 6 / 中英混说 6），生产 TTS 合成，每句两版——
+原声，以及「16 kHz + 白噪声约 15 dB」模拟手机麦克风。两个引擎对同一段音频交错识别。字错率 =
+归一化后的编辑距离 ÷ 参考字数（去标点、中文数字转阿拉伯数字，参考与输出同一套规则）。延迟是
+单次请求的 HTTP 往返。
+
+| | SenseVoice（CPU，生产 8010） | Fun-ASR-Nano（GPU，评估实例 8012） |
+|---|---|---|
+| 原声：整段字错率 / 全对句数 | 2.67% / 18 of 25 | **2.40% / 19 of 25** |
+| 加噪：整段字错率 / 全对句数 | 4.80% / 17 of 25 | **4.00% / 18 of 25** |
+| 延迟 p50：原声 / 加噪 | **136 / 131 ms** | 366 / 415 ms |
+| 延迟 p90：原声 / 加噪 | **171 / 154 ms** | 713 / 629 ms |
+| 延迟最大：原声 / 加噪 | **198 / 176 ms** | 858 / 739 ms |
+| RTF 中位 | **0.034–0.037** | 0.124–0.130 |
+| 真人语音 3 段 | 与右列逐字相同 | 与左列逐字相同 |
+| 显卡占用 | 0 | 约 3700 MiB（停掉评估实例后整机 9560 → 5843 MiB） |
+| 进程常驻内存 | 2019 MiB | 5660 MiB |
+
+同日更早的一轮（另一次合成、另一版加噪实现）：字错率 2.93% / 3.73% 对 2.40% / 3.73%，延迟中位
+141 / 134 ms 对 432 / 431 ms——结论一致；字错率差 ±0.5 个百分点属于换一批合成语音的正常波动。
+
+两引擎差在哪（逐句见 `report.md`）：
+
+- 都听错：「错因」→「错音」（两轮都是）；中英混说的技术词都很弱——Kotlin → cotton / coton、
+  TTS →「p p s」/「T P S」、README → read me / redmi、npm →「n p m」。
+- Nano 更好：带标点（SenseVoice 不带）；「这个 bug 只在 iOS 上出现，Android 没问题」原声与加噪
+  都全对，SenseVoice 两版都有错。
+- 没有发现 SenseVoice 对而 Nano 错的句型。
+
+**对同卡 TTS 的影响**（`--impact`：Nano 连续识别的同时测生产 TTS 的流式首包，各 5 次）：
+
+| | 中位 | 范围 |
+|---|---|---|
+| 识别空闲时 | 1852 ms | 1774–2348 ms |
+| Nano 连续识别时 | **2364 ms** | 2071–2631 ms |
+
+更早一轮是 1996 → 2560 ms（+564 ms）。Nano 占着显卡时，朗读首声慢 0.5–0.6 s。
+
+### 10.2 判定
+
+**不换。** 生产继续用 SenseVoice（CPU）：
+
+1. 收益小：这套样本上 Nano 的字错率低 0.3–0.8 个百分点；两者都在 2–5%，共同短板（中英混说）没解决。
+2. 代价明确：延迟是 2.7–3.2 倍；要给生产 venv 换 CUDA 版 PyTorch（约 3 GB）；常驻约 3700 MiB 显存；
+   与 TTS 共用显卡时朗读首声慢 0.5–0.6 s；重启后多一个要等显卡初始化的服务。
+3. 语音考试 / 语音助手的输入是短答案与短指令，延迟和「边听边答」比 0.5 个百分点的字错率重要：
+   SenseVoice 中位 0.13 s、p90 0.17 s。
+
+什么时候重新评估：需要「说话中出字」（流式部分转写）或听写 / 笔记（要标点）时；TTS 不再与 ASR
+共用一块显卡时；或中英混说成为主要场景时——那时 Nano 适合做按需加载的第二 provider，不是替换。
+
+### 10.3 过程中出的错与连带更正
+
+- **第一轮测错了对象。** 评估脚本最初的转写请求不带 `model`。funasr 1.4.15 的
+  `/v1/audio/transcriptions` 写死 `model: str = Form(default="fun-asr-nano")`——不带 `model` 的请求
+  一律按 Fun-ASR-Nano 处理，**与启动参数 `--model` 无关**（那只是预加载），并把它惰性加载进已在
+  运行的进程。于是「CPU 引擎」一列测的其实是 Fun-ASR-Nano 跑在生产进程里，两列输出逐字相同。
+- **对生产的影响**：生产 funasr-server 常驻内存从 2019 MiB 涨到 5449 MiB，`/health` 的
+  `models_loaded` 变成 `["sensevoice","fun-asr-nano"]`，持续约 10 分钟（12:04–12:14）。API 自己的
+  请求一直显式带 `model=sensevoice`，用户功能不受影响。处置：`systemctl restart aios-funasr`，
+  55 s 恢复就绪，`models_loaded` 回到只有 `sensevoice`，内存 2019 MiB。
+- **修正**：评估脚本与延迟基准 `voice_latency_bench.py` 的每个转写请求都显式带 `model`，各有
+  契约测试；修正后跑完全部评估再查 `/health`，生产进程保持干净。`funasr_warmup.py` 与主 API 原本就带。
+- **连带更正**：§2 表里的 ASR 数字与 ADR-002「后续」里的「SenseVoiceSmall CPU，RTF≈0.2，5.6 s 音频
+  1.19 s」是同一个原因造成的错标——那是 Fun-ASR-Nano 跑在 CPU 上的速度（今天实测它的 RTF 也是
+  0.2 左右）。用修好的基准重测同一组文本（`asr-sensevoice-baseline-2026-12-06.json`，每档 4 次中位）：
+
+| 文本 | 音频 | 文档原值 | SenseVoice 实测 | RTF |
+|---|---|---|---|---|
+| 短（30 字） | 6.08 s | 1185 ms | **176 ms** | 0.030 |
+| 中（65 字） | 14.08 s | 2815 ms | **332 ms** | 0.020 |
+| 长（92 字） | 16.04 s | 3315 ms | **393 ms** | 0.020 |
+
+### 10.4 复现
+
+评估实例与生产隔离：WSL 原生文件系统上的独立 venv（uv，Python 3.11；`torch==2.11.0` cu128、
+`funasr==1.4.15` 与生产同版），只听 127.0.0.1:8012，模型缓存复用仓库的
+`artifacts/voice/funasr/modelscope-cache`：
+
+```bash
+MODELSCOPE_CACHE="<仓库>/artifacts/voice/funasr/modelscope-cache" \
+  <venv>/bin/funasr-server --host 127.0.0.1 --port 8012 --model fun-asr-nano --device cuda --hub ms
+```
+
+```bash
+# 仓库根（Windows 或 WSL）；生产 TTS 8011 与生产 ASR 8010 保持运行
+python tools/voice/stt_compare_eval.py prepare <输出目录>
+python tools/voice/stt_compare_eval.py run <输出目录> --impact
+```
+
+用完停掉评估实例；核对 `curl -s http://127.0.0.1:8010/health` 的 `models_loaded` 仍然只有
+`sensevoice`（多了就 `systemctl restart aios-funasr`）。
+
+边界：合成语音偏「容易」；真人语音只有 3 段、其中 1 段带参考文本；噪声只有白噪声一种；没有测
+长音频（> 6 s）、并发多用户、口音。显存数字来自 `nvidia-smi` 的整机总量差（WSL 不给每进程显存）。

@@ -672,6 +672,13 @@ python tools/voice/wsl_keepalive.py uninstall --confirm "EXECUTE WSL KEEPALIVE S
   纯静音会被 VAD 整段跳过，ASR 模型根本不执行。前缀 `-` 表示预热失败只进 journal、不判启动
   失败；预热期间 `systemctl is-active` 显示 `activating (post)`，属正常。
 - CosyVoice 单元不需要预热：bridge 加载完模型后自己先合成一遍才把 `/health` 置 200。
+- **转写请求必须显式带 `model`**（2026-12-06）：funasr 1.4.15 的 `/v1/audio/transcriptions` 对
+  不带 `model` 的请求一律按 `fun-asr-nano` 处理——启动参数 `--model` 只决定预加载，管不到
+  请求——并把它惰性加载进已在运行的进程。实测一次不带 `model` 的基准把生产进程从 2019 MiB
+  撑到 5449 MiB，`models_loaded` 变成两项。API、`funasr_warmup.py`、`voice_latency_bench.py` 与
+  `stt_compare_eval.py` 都显式带 `model=sensevoice`，新写脚本照做。发现 `models_loaded` 多了
+  项就 `systemctl restart aios-funasr`（约 55 s 恢复）。引擎对比评估用
+  `tools/voice/stt_compare_eval.py`（结论与数据：`docs/evidence/voice-upgrade-2026-12/README.md` §10）。
 
 ```bash
 # 安装 / 更新单元（在 WSL 内以 root；渲染 @REPO_ROOT@ / @SERVICE_USER@，daemon-reload + enable；
