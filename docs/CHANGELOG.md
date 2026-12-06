@@ -1,3 +1,17 @@
+## 语音 —— STT 评估：Fun-ASR-Nano（GPU）不换；更正 ASR 基线；转写请求必须显式带 model
+
+- **结论**：25 句合成样本上 Fun-ASR-Nano 的字错率比生产 SenseVoice（CPU）低 0.3–0.8 个百分点，
+  但延迟是 2.7–3.2 倍（中位 0.37–0.42 s 对 0.13 s），常驻约 3700 MiB 显存，占着显卡时朗读首包
+  慢 0.5–0.6 s。不换。
+- **发现并修掉一个工具缺陷**：延迟基准的转写请求不带 `model`，服务端一律按 Fun-ASR-Nano 处理
+  并把它加载进运行中的进程——一次基准把生产识别服务从 2019 MiB 撑到 5449 MiB（约 10 分钟；
+  用户功能不受影响，重启后恢复）。基准与新的评估工具都显式带 `model`，各有契约测试。
+- **更正**：12-02 证据 §2 与 ADR-002 里的「SenseVoice：5.6 s 音频 1.19 s、RTF 0.2」测的其实是
+  Fun-ASR-Nano 跑在 CPU 上；SenseVoice 实测 176 / 332 / 393 ms（RTF 0.02–0.03）。
+- **工具**：`tools/voice/stt_compare_eval.py`（字错率 / 延迟 / TTS 首包影响的 A/B）；
+  `voice_latency_bench.py --asr-model`。
+- **证据**：`docs/evidence/voice-upgrade-2026-12/README.md` §10。
+
 ## 运维 —— 修正 #532 的副作用：`GIT_SHA` 构建参数挪到 Dockerfile 末尾
 
 - **问题**：#532 把 `ARG GIT_SHA` / `LABEL` / `ENV` 三行放在了 `FROM` 之后。构建参数的值一变，

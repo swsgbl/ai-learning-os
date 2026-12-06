@@ -1,0 +1,60 @@
+{
+ "tts_endpoint": "http://127.0.0.1:8011/v1",
+ "model": "Fun-CosyVoice3-0.5B-2512",
+ "runs": 4,
+ "tts": {
+  "short": {
+   "chars": 30,
+   "whole_ms": 3259,
+   "audio_s": 6.08,
+   "whole_rtf": 0.54,
+   "stream_first_byte_ms": 2162,
+   "stream_total_ms": 4118
+  },
+  "medium": {
+   "chars": 65,
+   "whole_ms": 7110,
+   "audio_s": 14.64,
+   "whole_rtf": 0.49,
+   "stream_first_byte_ms": 1936,
+   "stream_total_ms": 9345
+  },
+  "long": {
+   "chars": 92,
+   "whole_ms": 9395,
+   "audio_s": 17.24,
+   "whole_rtf": 0.54,
+   "stream_first_byte_ms": 2155,
+   "stream_total_ms": 12588
+  }
+ },
+ "asr": {
+  "short": {
+   "audio_s": 6.08,
+   "ms": 176,
+   "rtf": 0.03,
+   "text": "请听题下列关于 select 语句的说法哪一项是正确的",
+   "model": "sensevoice"
+  },
+  "medium": {
+   "audio_s": 14.08,
+   "ms": 332,
+   "rtf": 0.02,
+   "text": "请听题查询订单表中金额大于一千元的所有订单并按金额从高到低排列应该使用哪一条 c口语句请从四个选项中选择一个正确答案",
+   "model": "sensevoice"
+  },
+  "long": {
+   "audio_s": 16.04,
+   "ms": 393,
+   "rtf": 0.02,
+   "text": "请听题第一小题 group by 子句的作用是什么第二小题 having 与 where 的区别是什么第三小题 drawing 有哪几种类型请依次作答每题作答后有五秒钟的思考时间",
+   "model": "sensevoice"
+  }
+ },
+ "asr_model": "sensevoice",
+ "texts": {
+  "short": "请听题：下列关于 SELECT 语句的说法，哪一项是正确的？",
+  "medium": "请听题。查询订单表中金额大于一千元的所有订单，并按金额从高到低排列，应该使用哪一条 SQL 语句？请从四个选项中选择一个正确答案。",
+  "long": "请听题。第一小题：GROUP BY 子句的作用是什么？第二小题：HAVING 与 WHERE 的区别是什么？第三小题：JOIN 有哪几种类型？请依次作答，每题作答后有五秒钟的思考时间。"
+ }
+}
