@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import re
 import wave
 from pathlib import Path
 from typing import ClassVar
@@ -17,6 +18,12 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOOL = REPO_ROOT / "tools" / "voice" / "voice_latency_bench.py"
+
+
+def _multipart_field(body: bytes, name: str) -> str | None:
+    """从 multipart 正文里取普通表单字段的值；字段不存在返回 None（与服务端的缺省行为对得上）。"""
+    match = re.search(rb'Content-Disposition: form-data; name="' + re.escape(name.encode()) + rb'"\r\n\r\n(.*?)\r\n', body, re.DOTALL)
+    return match.group(1).decode() if match else None
 
 
 @pytest.fixture()
@@ -55,6 +62,7 @@ def test_median_handles_odd_and_even_lengths(bench) -> None:
 
 def test_run_orchestration_with_injected_opener(bench, monkeypatch) -> None:
     calls: list[tuple[str, str]] = []
+    asr_models: list[str | None] = []
 
     class _Response(io.BytesIO):
         headers: ClassVar[dict[str, str]] = {"X-Sample-Rate": "24000"}
@@ -63,7 +71,10 @@ def test_run_orchestration_with_injected_opener(bench, monkeypatch) -> None:
         url = request.full_url
         if url.endswith("/transcriptions"):
             calls.append(("<multipart>", "<multipart>"))  # multipart 正文是二进制 WAV，不按 JSON 解析
-            return _Response(json.dumps({"text": "识别"}).encode())
+            # 与 funasr-server 一致：不带 model 的请求按 fun-asr-nano 处理
+            model = _multipart_field(request.data, "model") or "fun-asr-nano"
+            asr_models.append(_multipart_field(request.data, "model"))
+            return _Response(json.dumps({"text": f"识别 by {model}"}, ensure_ascii=False).encode())
         calls.append((url.rsplit("/", 1)[-1], json.loads(request.data)["input"]))
         if url.endswith("/stream"):
             return _Response(b"\x00\x00" * 48000)  # 1 s @24kHz
@@ -78,7 +89,42 @@ def test_run_orchestration_with_injected_opener(bench, monkeypatch) -> None:
     assert calls.count(("<multipart>", "<multipart>")) == 2 * len(bench.TEXTS)
     short = report["tts"]["short"]
     assert short["whole_ms"] == pytest.approx(0.0, abs=50.0) and short["audio_s"] == 1.0
-    assert short["stream_first_byte_ms"] >= 0 and report["asr"]["short"]["text"] == "识别"
+    assert short["stream_first_byte_ms"] >= 0
+    # 每次 ASR 请求都显式带 model=sensevoice（2026-12-06 回归：不带的话服务端按 fun-asr-nano 处理）
+    assert asr_models == [bench.DEFAULT_ASR_MODEL] * 2 * len(bench.TEXTS)
+    assert report["asr"]["short"]["text"] == f"识别 by {bench.DEFAULT_ASR_MODEL}"
+    assert report["asr_model"] == bench.DEFAULT_ASR_MODEL
+    assert {entry["model"] for entry in report["asr"].values()} == {bench.DEFAULT_ASR_MODEL}
+
+
+def test_asr_request_names_the_model_before_the_file_part(bench, monkeypatch) -> None:
+    bodies: list[bytes] = []
+
+    def opener(request, timeout=180.0):
+        bodies.append(request.data)
+        return io.BytesIO(json.dumps({"text": "识别"}).encode())
+
+    monkeypatch.setattr(bench.urllib.request, "urlopen", opener)
+    wav = b"RIFF....WAVEfmt "  # 假 WAV：本测试只看请求体
+    assert bench.asr("http://asr/v1", wav)["model"] == bench.DEFAULT_ASR_MODEL
+    assert bench.asr("http://asr/v1", wav, "paraformer")["model"] == "paraformer"
+    for body, expected in zip(bodies, ["sensevoice", "paraformer"], strict=True):
+        assert _multipart_field(body, "model") == expected
+        assert body.index(b'name="model"') < body.index(b'name="file"') < body.index(wav)
+
+
+def test_main_forwards_asr_model(bench, monkeypatch) -> None:
+    seen: list[dict[str, object]] = []
+
+    def fake_run(*args, **kwargs):
+        seen.append(kwargs)
+        return {"tts_endpoint": "x", "model": "m", "runs": 1, "tts": {}, "asr": {}}
+
+    monkeypatch.setattr(bench, "run", fake_run)
+    assert bench.main(["--json"]) == 0 and seen[0]["asr_model"] == bench.DEFAULT_ASR_MODEL
+    assert bench.main(["--json", "--asr-model", "paraformer"]) == 0 and seen[1]["asr_model"] == "paraformer"
+    seen.clear()
+    assert bench.main(["--json", "--asr", ""]) == 0 and seen[0]["asr_model"] == bench.DEFAULT_ASR_MODEL
 
 
 def test_main_rejects_zero_runs(bench) -> None:

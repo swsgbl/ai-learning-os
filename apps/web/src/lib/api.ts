@@ -12,6 +12,7 @@ import type {
   LearningContract,
   LearningSprint,
   MasteryOverviewItem,
+  MistakeBook,
   PaperDraft,
   PaperSummary,
   ReviewQueueItem,
@@ -35,6 +36,7 @@ import type {
   VoiceTokenResponse,
 } from "./types";
 import { normalizeBasePath } from "./base-path";
+import { filenameFromDisposition, mistakeBookQuery, type MistakeBookParams, type MistakeExportFormat } from "./mistake-book";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000";
 
@@ -108,6 +110,25 @@ export class ApiError extends Error {
   }
 }
 
+// M9-02/M9-03: 认证开启后 401 = 未登录或凭据失效 —— 引导到登录页
+// M14-159: 登录页地址随 BASE_PATH（/aios 构建下为 /aios/login）
+function redirectToLoginWhenUnauthorized(status: number) {
+  if (status === 401 && typeof window !== "undefined" && !window.location.pathname.startsWith(LOGIN_PATH)) {
+    // M14-188: 相对目的地直接赋 href 会被 Next 规则
+    // no-location-assign-relative-destination 拦截（且 assign(相对)
+    // 同样被拦）。显式绝对化到当前 origin：LOGIN_PATH 已含 BASE_PATH
+    // 前缀，仍是 window.location.href 整页跳转 —— 清空客户端状态的
+    // 安全语义不变，防登录页自身循环的 pathname 守卫亦不动。
+    window.location.href = new URL(LOGIN_PATH, window.location.origin).href;
+  }
+}
+
+async function errorFrom(response: Response): Promise<ApiError> {
+  const detail = await response.json().catch(() => ({ detail: response.statusText }));
+  const message = typeof detail.detail === "string" ? detail.detail : "请求失败";
+  return new ApiError(message, response.status);
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -120,21 +141,23 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
-    // M9-02/M9-03: 认证开启后 401 = 未登录或凭据失效 —— 引导到登录页
-    // M14-159: 登录页地址随 BASE_PATH（/aios 构建下为 /aios/login）
-    if (response.status === 401 && typeof window !== "undefined" && !window.location.pathname.startsWith(LOGIN_PATH)) {
-      // M14-188: 相对目的地直接赋 href 会被 Next 规则
-      // no-location-assign-relative-destination 拦截（且 assign(相对)
-      // 同样被拦）。显式绝对化到当前 origin：LOGIN_PATH 已含 BASE_PATH
-      // 前缀，仍是 window.location.href 整页跳转 —— 清空客户端状态的
-      // 安全语义不变，防登录页自身循环的 pathname 守卫亦不动。
-      window.location.href = new URL(LOGIN_PATH, window.location.origin).href;
-    }
-    const detail = await response.json().catch(() => ({ detail: response.statusText }));
-    const message = typeof detail.detail === "string" ? detail.detail : "请求失败";
-    throw new ApiError(message, response.status);
+    redirectToLoginWhenUnauthorized(response.status);
+    throw await errorFrom(response);
   }
   return response.json() as Promise<T>;
+}
+
+/** 文件下载（与 request 同一套登录态 / 401 跳转 / 错误文案）；返回内容与服务端给的文件名 */
+async function requestBlob(path: string): Promise<{ blob: Blob; filename: string | null }> {
+  const response = await fetch(`${API_BASE}${path}`, { credentials: "include", cache: "no-store" });
+  if (!response.ok) {
+    redirectToLoginWhenUnauthorized(response.status);
+    throw await errorFrom(response);
+  }
+  return {
+    blob: await response.blob(),
+    filename: filenameFromDisposition(response.headers.get("Content-Disposition")),
+  };
 }
 
 // M14-248(R1): VoiceSession 动态路径统一构造——session_id 必须经
@@ -363,6 +386,17 @@ export const api = {
     }),
   submission: (examId: string) => request<Submission>(`/api/v1/exams/${examId}/submission`),
   report: (examId: string) => request<ExamReport>(`/api/v1/exams/${examId}/report`),
+  // 错题本：query 为「状态 + 知识点」筛选串（mistakeBookQuery，不含前导 ?）；
+  // counts / concepts 始终是全量，筛选只影响 items
+  mistakeBook: (params: MistakeBookParams = {}) => {
+    const query = mistakeBookQuery(params);
+    return request<MistakeBook>(`/api/v1/student/mistake-book${query ? `?${query}` : ""}`);
+  },
+  // 导出跟随同一组筛选；Anki 导入文件是 .txt（正面题干 / 背面答案与解析）
+  mistakeBookExport: (format: MistakeExportFormat, params: MistakeBookParams = {}) => {
+    const query = mistakeBookQuery(params);
+    return requestBlob(`/api/v1/student/mistake-book/export?format=${format}${query ? `&${query}` : ""}`);
+  },
   // M14-35: 房间 token（默认 student 角色；响应中的 token 字段由调用方只经局部变量使用）
   voiceToken: (room: string) =>
     request<VoiceTokenResponse>("/api/v1/voice/token", {

@@ -422,6 +422,12 @@ release_ready / public_ready**；生产、公网、真机、真实 provider 边�
 
 ## 当前任务
 
+**2026-12-06 说明：本文件的任务台账止于 2026-10-19（M15-007）。此后的逐任务进度以
+`docs/CHANGELOG.md` 为准，没有回填到这里。** 2026-12-06 这一批的落点：错题本与壳层
+布局修正（PR #536，证据 `docs/evidence/mistake-book-2026-12/README.md`）；compose 固定
+LiveKit 镜像摘要与容器日志轮转（PR #537）；K12 开放课程来源核验与参考对标差距分析
+（`docs/ROADMAP.md`「开放内容与参考对标」）。
+
 **M15-007 产品审计二批（四项 UX 整改 + v0.1.1 已发布，真机交付验证中）**
 PR #388：首页信息架构（技术卡收设置页）/ 记住密码（Keystore 加密
 CredentialVault）/ 学习页「我的课程」mine 分组（公共卷收起 + 生产种子

@@ -1,7 +1,9 @@
-# 课程与真题来源种子 v2.2
+# 课程与真题来源种子 v2.3
 
-日期：2026-08-30  
+日期：2026-12-06（v2.2 为 2026-08-30）  
 用途：Search Service / Source Registry 的初始种子，不等于内容再分发白名单。实际导入仍必须逐项执行 robots、访问控制、许可条款和人工复核。
+
+> v2.3 变更：新增附录 A「K12 开放课程与教学资源」，每一行都读过官方许可页或条款页。正文 §1–§6 的编号与内容未动（`app/domain/license.py` 的注释引用 §6.3 / §6.4）。
 
 ## 1. 来源分层
 
@@ -74,3 +76,26 @@
 4. `UNKNOWN` 只允许出现在人工审核队列，不得进入公共复用池。
 5. 搜索结果排序必须优先官方域名，其次 OER，再平台，最后社区线索。
 6. 每个导入对象保留原 URL、retrieved_at、license text URL、content hash 和派生关系。
+
+## 附录 A. K12 开放课程与教学资源（2026-12-06 核验）
+
+`license_state` 是入库的**建议初值**（取值同 `app/domain/license.py`），不是再分发白名单——导入前仍按 §6 规则逐项执行 robots、访问控制、许可条款和人工复核。核验事实、条款原文出处与未确认事项见 `09_SOURCE_REGISTER.md` §5。
+
+| 来源 | URL | 初始状态 | 用途与边界 |
+|---|---|---|---|
+| 国家中小学智慧教育平台 | https://basic.smartedu.cn/ | S / `ACCESS_CONTROLLED` | 小初高全学段教材与课程的官方入口，只收录入口与公开元数据。用户协议禁止商用、禁止用爬虫等自动程序获取内容、禁止未经授权公开展示；协议没有授权下载与再分发。不抓取、不缓存正文。 |
+| Khan Academy（中文站 `zh.khanacademy.org`） | https://www.khanacademy.org/ | B / `RESTRICTED_NON_COMMERCIAL` | 数学、科学、经济、编程的讲解与练习。内容为 CC BY-NC-SA，须署名并标注「All Khan Academy content is available for free at (www.khanacademy.org)」；条款限个人非商业使用，禁止抓取，禁止用其内容或数据训练、测试 AI 模型。只做链接与用户手动导入，不做自动抓取。中文站覆盖范围未确认。 |
+| CK-12 | https://www.ck12.org/ | A / `RESTRICTED_NON_COMMERCIAL` | 数学、科学 FlexBook 与练习。官方条款：CC BY-NC 3.0 Unported，禁止商用；站内图库照片（Shutterstock / Getty）不得再分发。英文为主。 |
+| PhET Interactive Simulations | https://phet.colorado.edu/ | A / `RESTRICTED_NON_COMMERCIAL`（历史版 `OPEN_LICENSE`） | 物理、化学、生物、数学的交互模拟。教学非商业使用免费；商用须向科罗拉多大学购买许可；署名格式为「Simulation by PhET Interactive Simulations, University of Colorado Boulder, licensed under CC BY-NC 4.0 (https://phet.colorado.edu)」；PhET 名称与 Logo 用于推广须另行许可。历史版模拟为 CC BY 4.0（见登记表 §5，入库前逐个核对所属版本）。代码仓库（如 `phetsims/scenery`）为 MIT。含中文界面与翻译。 |
+| CS Unplugged（简体中文站 `csunplugged.org/zh-hans/`） | https://csunplugged.org/ | A / `OPEN_LICENSE` | 不插电的计算思维活动。官方 About 页：活动以 CC BY-SA 4.0 发布，可复制、分享、修改，含商用，须署名并以相同方式共享。中文版翻译完成度未确认。 |
+| Illustrative Mathematics | https://illustrativemathematics.org/licensing/ | A / `OPEN_LICENSE`（v.360 为 `RESTRICTED_NON_COMMERCIAL`） | K–12 数学课程。IM K–12 Math（第一版）：商用与非商用均为 CC BY 4.0，须署名；IM v.360：仅非商用 CC BY-NC 4.0，商用须 Restricted Use License。IM 名称与 Logo 是注册商标，不在 CC 范围内。英文。 |
+| Open Up Resources | https://www.openupresources.org/help-support/licensing-questions | A / `OPEN_LICENSE`（部分版本 `RESTRICTED_NON_COMMERCIAL`） | K–12 数学与英语语言艺术课程。OUR 6–8 Math 第 1、2 版，EL Education K–5 语言艺术 2017 版，Odell 高中读写数字版：CC BY 4.0。OUR 6–8 Math 第 3 版、K–5 Math、高中数学、Bookworms K–5 等：CC BY-NC 4.0。各单元评估题不在 CC 范围内（保留所有权利）。再分发须逐页标注「Download at openupresources.org」。英文。 |
+| Scratch（源代码） | https://github.com/scratchfoundation | S / `OPEN_LICENSE`（注意 AGPL 义务） | `scratch-gui`、`scratch-vm`、`scratch-render`、`scratch-desktop` 为 AGPL-3.0，`scratch-blocks` 为 Apache-2.0。自建或 fork 须遵守 AGPL；Scratch 名称与角色形象是商标，第三方产品不得用来命名或推广，fork 须标注不是官方产品。Scratch 网站上的用户项目按现行服务条款仅供个人使用，不入库。 |
+| Wikimedia Commons / Wikibooks | https://commons.wikimedia.org/ 、https://www.wikibooks.org/ | A / `OPEN_LICENSE`（逐项） | 自由许可的图片、音频与教科书。Commons 只收录自由许可或公有领域的内容；文字与教科书为 CC BY-SA 4.0，结构化数据为 CC0。每份文件按其页面标注的许可与署名要求处理（含商用）。中文 K12 成体系的内容少。 |
+| 国家开放大学终身教育平台 / 学堂在线 | https://le.ouchn.cn/ 、https://www.xuetangx.com/ | U / `UNKNOWN` | 两站可访问，但许可条款页未能读取。只进人工审核队列，不列为开放许可来源。 |
+
+导入口径：
+
+- **可进私有学习库（正文）**：CC BY、CC BY-SA、CC0 的来源——CS Unplugged、Wikimedia、IM 第一版、Open Up Resources 的 CC BY 4.0 版本。CC BY-NC 的来源只在砚席保持非商用且逐项署名时可用。
+- **只做入口**：国家中小学智慧教育平台（禁止抓取）、Khan Academy（禁止抓取与 AI 训练）。
+- **许可会变**：PhET、Illustrative Mathematics、Open Up Resources 都在 2024–2026 年对新版本收紧过许可。`last_verified_at` 超过 180 天的来源必须重核后再导入。

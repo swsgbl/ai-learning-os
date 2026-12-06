@@ -14,6 +14,12 @@ tools/ops/public_edge_preflight.py，见 docs/PUBLIC_EDGE_DEPLOYMENT.md §9）�
   + 无 compose 开发默认 secret 回落值——**只输出键名/结论，绝不输出任何值**；
 - compose config 有效性（--quiet 静态校验）与渲染服务集（--services）对
   profile local 六服务锚点的漂移；stderr 摘要经 env secret 防御性脱敏后才可见；
+- 发布端口的宿主绑定地址（compose config --format json 只读渲染 + 0 端口试绑）：
+  通配与回环不查，其余地址逐个试绑。系统明确拒绝「地址不属于本机」→ 栈非
+  healthy 时 bind-address-unavailable:<service> 阻塞（up 会在该服务启动时
+  失败并中断整批启动），栈 healthy 时仅提示（下一次重建会失败）；渲染结果
+  读不出端口绑定 → bind-address-check-failed 阻塞（查询不出不等于可用）；
+  探测没有结论不计失效；地址值不回显；
 - 镜像预检（docker image inspect，只读）：env tag 派生的 aios/api、aios/web
   自建镜像锚点 + production_recovery 的 aios/minio 自建锚点缺失即阻塞
   （恢复路径 up -d --no-build 不会 pull 自建命名镜像；本工具绝不 pull/build）；
@@ -79,6 +85,7 @@ import os
 import socket
 import sys
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -92,8 +99,9 @@ EXIT_USAGE = 2
 
 TOOL_NAME = "production_restore_preflight"
 #: M14-234 起 /2：containers 新增 optional_services/unknown_services，栈
-#: 五分类改为只按必需六服务锚点判定（可选 profile 服务单独上报）
-SCHEMA = "aios-production-restore-preflight/2"
+#: 五分类改为只按必需六服务锚点判定（可选 profile 服务单独上报）。
+#: 2026-12-06 起 /3：新增 bind_addresses 段（发布端口的宿主绑定地址预检）
+SCHEMA = "aios-production-restore-preflight/3"
 TAG = "[restore]"
 CONFIRM_PHRASE = "APPLY PRODUCTION RESTORE"
 
@@ -108,6 +116,9 @@ NOTE_CACHE_VOLUME_MISSING = "cache-volume-missing"
 #: 已知可选 profile 服务在场而未达健康（形如 optional-service-not-healthy:
 #: searxng）——纯提示不阻塞：可选服务不参与必需栈判定（M14-234）
 NOTE_OPTIONAL_SERVICE_NOT_HEALTHY = "optional-service-not-healthy"
+#: 发布端口的宿主绑定地址不在本机而栈已 healthy（形如 bind-address-unavailable:
+#: livekit）——纯提示不阻塞：恢复路径对健康栈跳过 up；下一次重建该服务会失败
+NOTE_BIND_ADDRESS_UNAVAILABLE = "bind-address-unavailable"
 
 BLOCK_DOCKER_UNAVAILABLE = "docker-unavailable"
 BLOCK_ENV_MISSING = "env-missing"
@@ -120,6 +131,11 @@ BLOCK_LOCAL_IMAGE_MISSING = "local-image-missing"
 BLOCK_PORT_CONFLICT = "port-conflict"        # 形如 port-conflict:api
 BLOCK_LISTENER_MISSING = "listener-missing"  # 形如 listener-missing:web
 BLOCK_CONFIRM_GATE = "confirm-gate"
+#: 发布端口的宿主绑定地址不在本机（形如 bind-address-unavailable:livekit）——
+#: up 会在该服务启动时失败并中断整批启动；地址值不回显
+BLOCK_BIND_ADDRESS_UNAVAILABLE = "bind-address-unavailable"
+#: compose 渲染结果读不出端口绑定（fail-closed：查询不出不等于可用）
+BLOCK_BIND_ADDRESS_CHECK_FAILED = "bind-address-check-failed"
 #: 持久数据卷缺失（形如 persistent-volume-missing:postgres-data）——compose up
 #: 会为缺失命名卷静默创建空卷，空库绝不构成生产恢复
 BLOCK_PERSISTENT_VOLUME_MISSING = "persistent-volume-missing"
@@ -154,7 +170,7 @@ SECRET_SHAPE_KEYS = ("AIOS_AUTH_SECRET", "AIOS_LIVEKIT_API_SECRET")
 REGISTRY_IMAGE_ANCHORS: tuple[str, ...] = (
     "postgres:17-alpine",
     "redis:7-alpine",
-    "livekit/livekit-server:latest",
+    "livekit/livekit-server@sha256:e37d68f172556d02aa77968b9fc55ef481468c0315fa38e4fa6c56ce72e3a815",
 )
 
 API_HOST_PORT = 8000
@@ -211,6 +227,8 @@ class Probe(Protocol):
 
     def http_get_status(self, host: str, port: int, path: str) -> int | None: ...
 
+    def can_bind(self, host: str) -> bool | None: ...
+
 
 class RealProbe:
     """真实 loopback 探测：TCP connect + 禁代理 HTTP GET（只读）。"""
@@ -231,6 +249,9 @@ class RealProbe:
             return int(cause.code)
         except (URLError, OSError, TimeoutError):
             return None
+
+    def can_bind(self, host: str) -> bool | None:
+        return recovery.host_can_bind(host)
 
 
 # ---------------------------------------------------------------- 纯判定逻辑
@@ -316,6 +337,37 @@ def listener_blockers(service_states: dict[str, str], api_open: bool, web_open: 
     return tuple(blockers)
 
 
+def bind_unavailable_services(port_hosts: dict[str, set[str]],
+                             can_bind: Callable[[str], bool | None]) -> tuple[str, ...]:
+    """渲染出的端口绑定 → 宿主绑定地址不在本机的服务名（确定性顺序）。纯函数。
+
+    只有探测明确返回 False 才计失效；None（探测没有结论）不计——误拦恢复
+    比漏拦更伤可用性。
+    """
+    return tuple(
+        service for service, hosts in sorted(port_hosts.items())
+        if any(can_bind(host) is False for host in sorted(hosts))
+    )
+
+
+def _bind_address_actions(blockers: tuple[str, ...]) -> tuple[str, ...]:
+    """绑定地址阻塞码 → 操作命令（不含 secret/地址值/本机绝对路径）。"""
+    actions: list[str] = []
+    if BLOCK_BIND_ADDRESS_CHECK_FAILED in blockers:
+        actions.append(
+            "bind-address-check-failed：compose 渲染结果读不出端口绑定（查询不出不等于可用，"
+            "原文不回显）——人工核对 compose 与 env 后重试 preflight"
+        )
+    if any(code.startswith(BLOCK_BIND_ADDRESS_UNAVAILABLE) for code in blockers):
+        actions.append(
+            "bind-address-unavailable:<service>：该服务发布端口的宿主绑定地址已不在本机——"
+            "**不要执行 compose up/生产恢复**（会在该服务启动时失败并中断整批启动）：把 pin 文件的 "
+            "AIOS_LIVEKIT_BIND_IP / AIOS_BIND_IP（及配套的 AIOS_PUBLIC_LIVEKIT_URL）改为本机当前"
+            "地址或 127.0.0.1 后重跑 preflight"
+        )
+    return tuple(actions)
+
+
 def compose_verdict(blockers: tuple[str, ...], stack_class: str) -> str:
     if blockers:
         return VERDICT_BLOCKED
@@ -380,6 +432,7 @@ def build_actions(blockers: tuple[str, ...], stack_class: str) -> tuple[str, ...
                 )
             else:
                 actions.append("listener-missing:api：容器运行而 8000 不通——人工核查容器日志/端口映射")
+    actions.extend(_bind_address_actions(blockers))
     if stack_class in (STACK_ABSENT, STACK_STOPPED, STACK_PARTIAL, STACK_DEGRADED) and not codes:
         actions.append(
             "恢复命令（既有文档化路径）：python tools/ops/production_recovery.py --dry-run 先看计划，"
@@ -598,8 +651,8 @@ def run_preflight(*, runner: Runner, probe: Probe, log: PreflightLog,
     compose_ok: bool | None = None
     services: frozenset[str] | None = None
     compose_stderr = ""
+    env_for_compose = env_file if shape.present else None
     if engine_ok:
-        env_for_compose = env_file if shape.present else None
         compose_ok, compose_stderr, services = probe_compose(
             runner, compose_file, project, profile, env_for_compose
         )
@@ -612,6 +665,32 @@ def run_preflight(*, runner: Runner, probe: Probe, log: PreflightLog,
         "expected_services": sorted(EXPECTED_SERVICES),
         "drift": drift,
         "stderr_tail": _redact_env_secrets(compose_stderr, env_values) if compose_stderr else "",
+    }
+
+    # ③b 发布端口的宿主绑定地址（compose config --format json 只读渲染 + 0 端口试绑）
+    # 渲染原文含 env 插值后的全部配置（含 secret）——只取端口字段，绝不回显原文
+    port_hosts: dict[str, set[str]] | None = None
+    if engine_ok and compose_ok:
+        rendered = runner.run(
+            _compose_argv(compose_file, project, profile, env_for_compose, ["config", "--format", "json"]),
+            timeout=120.0,
+        )
+        port_hosts = recovery.rendered_port_hosts(rendered.stdout) if rendered.returncode == 0 else None
+    bind_unavailable = (
+        bind_unavailable_services(port_hosts, probe.can_bind) if port_hosts is not None else ()
+    )
+    # 引擎不可用 / compose 无效时各自已有阻塞，不重复报 check-failed
+    bind_check_failed = bool(engine_ok and compose_ok and port_hosts is None)
+    if engine_ok and compose_ok:
+        if port_hosts is None:
+            log.say("bind addresses: 渲染后的端口绑定读不出来——fail-closed（bind-address-check-failed，原文不回显）")
+        else:
+            log.say(f"bind addresses: 不在本机 {list(bind_unavailable) or '无'}"
+                    f"（带具体绑定地址的服务 {sorted(port_hosts) or '无'}；地址值不回显）")
+    report["bind_addresses"] = {
+        "check_failed": bind_check_failed,
+        "services_with_specific_bind": sorted(port_hosts) if port_hosts is not None else None,
+        "unavailable": list(bind_unavailable),
     }
 
     # ④ 镜像预检（env tag 派生自建锚点 + minio 自建锚点 + registry 提示）
@@ -666,6 +745,13 @@ def run_preflight(*, runner: Runner, probe: Probe, log: PreflightLog,
     # 单独上报、不参与判定；未知多余服务 fail-closed 归 partial。
     service_states: dict[str, str] = probe_containers(runner, project) if engine_ok else {}
     stack_class = classify_stack(service_states, EXPECTED_SERVICES, OPTIONAL_PROFILE_SERVICES)
+    # 栈 healthy 时恢复路径跳过 up——绑定地址失效只提示；非 healthy 则 up 在即，阻塞
+    if bind_unavailable and stack_class == STACK_HEALTHY:
+        notes.extend(f"{NOTE_BIND_ADDRESS_UNAVAILABLE}:{service}" for service in bind_unavailable)
+    bind_codes = (
+        () if stack_class == STACK_HEALTHY
+        else tuple(f"{BLOCK_BIND_ADDRESS_UNAVAILABLE}:{service}" for service in bind_unavailable)
+    )
     optional_states = {
         name: service_states[name] for name in sorted(service_states) if name in OPTIONAL_PROFILE_SERVICES
     }
@@ -722,6 +808,7 @@ def run_preflight(*, runner: Runner, probe: Probe, log: PreflightLog,
         listener_blockers(service_states, api_open, web_open),
         persistent_missing, volume_unknown,
         volume_query_ok and declared_volumes is not None,
+        bind_codes + ((BLOCK_BIND_ADDRESS_CHECK_FAILED,) if bind_check_failed else ()),
     )
     verdict = compose_verdict(blockers, stack_class)
     report["notes"] = notes
@@ -738,12 +825,14 @@ def _collect_blockers(shape: EnvShape, engine_ok: bool, compose_ok: bool | None,
                       drift: list[str], local_missing: tuple[str, ...],
                       listener_codes: tuple[str, ...],
                       persistent_volume_missing: tuple[str, ...],
-                      volume_unknown: tuple[str, ...], volume_query_ok: bool) -> tuple[str, ...]:
+                      volume_unknown: tuple[str, ...], volume_query_ok: bool,
+                      bind_codes: tuple[str, ...] = ()) -> tuple[str, ...]:
     """阻塞归并（确定性顺序）；栈状态本身不阻塞（进 verdict 语义）。
 
     引擎不可用时卷探测被跳过——不重复报 volume-query-failed（docker-
     unavailable 已 fail-closed）；引擎可用而卷查询失败/查询到缺失持久卷/
-    分类不可证，均独立阻塞。
+    分类不可证，均独立阻塞。绑定地址码（失效或读不出）由调用方按栈状态
+    归并后原样进入。
     """
     blockers: list[str] = []
     if not engine_ok:
@@ -768,6 +857,7 @@ def _collect_blockers(shape: EnvShape, engine_ok: bool, compose_ok: bool | None,
     blockers.extend(f"{BLOCK_PERSISTENT_VOLUME_MISSING}:{key}" for key in persistent_volume_missing)
     blockers.extend(f"{BLOCK_VOLUME_CLASSIFICATION_UNKNOWN}:{name}" for name in volume_unknown)
     blockers.extend(listener_codes)
+    blockers.extend(bind_codes)
     return tuple(blockers)
 
 

@@ -1,3 +1,148 @@
+## 恢复 —— 发布端口的宿主绑定地址失效时，在动任何容器之前拒绝
+
+- **背景**：2026-12-06 的生产中断（见上一条）——pin 文件里的 LiveKit 绑定地址是机器此前所在网络的
+  局域网地址，整体 `up` 时 livekit 绑不上，compose 中断整批启动，已重建的容器停在「已创建未启动」。
+- **恢复编排**（`production_recovery.py`）：`up` 之前只读渲染各服务发布端口的宿主绑定地址
+  （`compose config --format json`），通配与回环不查，其余地址逐个做一次 0 端口试绑（即开即关）。
+  系统明确拒绝「地址不属于本机」→ 输出 `bind-address-unavailable` 并在 `up` 之前 fail-closed
+  （dry-run 与 enforce 同语义）；渲染结果读不出 → `bind-address-check-failed` 同样拒绝。
+  探测没有结论（端口耗尽等）不当作失效——误拦恢复比漏拦更伤可用性。健康栈跳过 `up`，不触发。
+- **恢复预检**（`production_restore_preflight.py`）：同一项检查——栈非 healthy 时是阻塞码
+  `bind-address-unavailable:<service>`（抑制恢复建议，`--apply` 零动作）；栈 healthy 时只是提示
+  （下一次重建该服务会失败）。报告新增 `bind_addresses` 段，schema 升到 `/3`；发布门
+  （`public_mobile_release_gate.py`）同步，并加了一条交叉锁定测试。
+- **为什么是试绑而不是查网卡列表**：当事机器上 Windows 列出的 4 个 `169.254.x.x` 链路本地地址实际
+  绑不上——地址列表会误判，试绑与 Docker 发布端口是同一个判定。事故地址 `192.168.8.3` 在当事机器上
+  正是以「地址不可用」被拒绝。
+- **不回显地址**：非回环绑定地址是部署事实，日志与报告只出现服务名。
+- **真机验证（只读）**：对当前生产状态运行预检 → `stack-healthy`、`verdict: healthy`、无需核对；
+  用合成 env（不含任何真实值）指向 `192.168.8.3` → 报出 `livekit` 不在本机；指向当前局域网地址 → 不报。
+  「栈非 healthy 时阻塞」这条路径只有测试覆盖——生产栈是健康的，不会为了让它演示而弄停。
+- **文档**：`tools/ops/README.md` 恢复流程；`docs/PUBLIC_EDGE_DEPLOYMENT.md` §8 新增
+  「整体重建之前先跑恢复预检」。
+
+## 生产 —— api 切到 `m25-production-v1`、web 切到 `m23-production-v1`，7 个容器整体重建；一次约 3 分 43 秒的中断
+
+- **做了什么**：合并 #533–#537 后重建 api 与 web，并第一次用同一份 compose 把 7 个长驻容器全部重建
+  （日志轮转与 LiveKit digest 固定因此生效）。两个镜像都构建自 `e895db7e`（干净的独立检出）。
+- **中断（如实记录）**：整体重建时 livekit 启动失败——生产 pin 文件里 `AIOS_LIVEKIT_BIND_IP=192.168.8.3` 是
+  这台机器此前所在网络的局域网地址，换网络后已不在本机。compose 因此中断整批启动，API / Web / 数据库停了
+  约 3 分 43 秒（19:25:54–19:29:37）。先把另外 6 个服务拉起，再把 LiveKit 的两个地址键改回文档默认的
+  回环地址后整体重建成功；LiveKit 不可用约 9 分钟。
+- **这件事原本就存在**：旧的 livekit 容器是地址还在时建的，此后再没重建；局域网语音在切换之前就已不可用。
+  改回回环是为了拆掉一个隐患：恢复编排同样走整体 `up`，只要 pin 文件里还是旧地址，任何一次整体启动
+  （包括重启后的恢复）都会在同一处失败并再次中断其余服务。
+- **代价与待决**：局域网语音（同一 Wi-Fi 下的设备直连 `ws://<局域网地址>:7880`）要等维护者定下用哪个
+  网络，再把 `AIOS_LIVEKIT_BIND_IP` 与 `AIOS_PUBLIC_LIVEKIT_URL` 改回实际地址。本机浏览器与 App 不受影响。
+- **结果**：7 个容器 healthy；日志轮转 7 / 7；本机与公网端点正常；`/api/v1/version` → `e895db7`；
+  错题本接口未登录 401；真实浏览器匿名抽查公网站点（1280 与 390 宽）通过。
+- **drift-watch 锚点同步**：`EXPECTED_ANCHORS`、`ANCHOR_RELEASE_LABEL`、ops README。旧锚点 pass=24 fail=4
+  （只有 api 与 web 的 tag / digest 不符），新锚点 pass=28 fail=0。
+- **教训**：整体重建前应核对每个服务要绑定的宿主地址还在不在本机——这次没做，是中断的直接原因。
+  后续给恢复预检加一项检查。
+- **证据**：`docs/evidence/drift-watch-anchors-2026-12/README.md` §8。
+
+## 内容 —— K12 开放课程来源逐项核验；参考对标差距分析与更正后的工具清单
+
+- **做了什么**：用户 2026-12-06 提出参考一批开源项目与 K12 开放课程资源来优化砚席。本 PR 只改文档：
+  来源种子 v2.3 新增附录 A（10 个 K12 来源，逐项给出 tier 与建议 `license_state`），来源登记表
+  新增 §5（K12 来源）与 §6（参考项目与工具），路线图新增「开放内容与参考对标」。
+- **只能做入口**：国家中小学智慧教育平台（用户协议禁止用爬虫获取内容、禁止未经授权展示）；
+  Khan Academy（条款禁止抓取、禁止用其内容或数据训练 AI 模型）。
+- **许可会变**：PhET 新发布的模拟为 CC BY-NC 4.0，商用须向科罗拉多大学购买许可；
+  Illustrative Mathematics v.360 为 CC BY-NC 4.0，第一版才是 CC BY 4.0；Open Up Resources
+  按版本分 CC BY 与 CC BY-NC，单元评估题不开放。
+- **更正**：FocusOn 找不到权威项目，从清单剔除；Cold Turkey 非开源（免费版加 Pro 一次性买断）；
+  AIMistakeTracker 只有商店页面，许可未确认。
+- **核验方式**：许可页、条款页、官方仓库 LICENSE。其中 PhET 与 Illustrative Mathematics 的
+  许可页、全部 GitHub 仓库许可证由维护者当天再次读取确认；其余行由调研代理读取官方页后记录，
+  未确认事项在登记表里逐条标出。
+- **差距分析的结论**：错题本已交付（#536）；保持 FSRS，不改回固定间隔；不做学习 Agent 与
+  专注屏蔽；拍照录题、组卷打印、Excel 与 `.apkg` 导出、教材标注回跳列为 P3。
+- **边界**：「砚席现状」一列只核对了代码与路线图的对应关系，没有重新做端到端实测。
+
+## 运维 —— compose 固定 LiveKit 镜像摘要，全部容器加日志轮转上限
+
+- **问题一**：主 compose 里 livekit 用的是浮动 tag `livekit/livekit-server:latest`。一次 `pull` 就可能
+  换掉生产信令面，而恢复与预检工具按镜像引用精确匹配——出事时才发现对不上。
+- **改动一**：改成 digest 引用，固定的是当前生产在跑的 v1.13.6（镜像 `org.opencontainers.image.version`
+  标签，与运行中容器的 RepoDigests 一致，二进制不变）。`production_restore_preflight.py` 的 registry
+  锚点与 drift-watch 测试夹具同步，契约测试三方交叉锁定。
+- **问题二**：所有容器都是 json-file 默认配置——日志不限大小，长驻服务会把宿主磁盘慢慢写满。
+- **改动二**：`x-logging` 锚点，七个长驻服务统一 `max-size: 20m`、`max-file: 5`（合计上限 700MB）。
+- **实测**：一次性项目按 `--pull never` 启动固定后的 livekit——healthy、健康端点返回 OK、容器
+  `LogConfig` 为 `json-file` 且带 `max-file:5 max-size:20m`；五种 profile 渲染出的每个服务都带轮转配置。
+- **测试**：+10——五形态渲染面每服务日志有上限、静态 YAML 面（含锚点本体与 2GB 总预算）、主 compose
+  不允许 `:latest`、livekit 按 digest 固定、与预检锚点和 drift-watch 夹具交叉锁定。
+- **生效方式**：已存在的容器要重建一次才拿到日志轮转（compose 首次应用时的预期行为）。
+
+## 学习 —— 错题本：全部考试答错过的题汇成一本，可筛选、导出、打印
+
+- **做了什么**：新页面 `/mistakes` 与两个只读接口。同一道题跨考试合并成一条，状态（待订正 / 复习中 /
+  已掌握）由学习事件流重放得出，与复习队列同一套 FSRS-lite 口径；复习间隔拉满 21 天归入「已掌握」。
+- **筛选与导出**：状态与知识点筛选走地址栏，可分享、可回退；导出 CSV（带 BOM，防公式注入）与
+  Anki 文本（文件 → 导入）；打印时自动展开全部折叠内容，顶栏、底栏、筛选不进打印页。
+- **入口**：桌面顶栏与移动底栏都加「错题本」（M15-021 的教训：页面没有入口等于不存在）。
+- **顺带修掉壳层四个既有问题**（真浏览器验收时量出来的，数值见证据）：
+  1. 移动端底栏盖住最后一张卡 17px——底栏从 fixed 改为文档流内 sticky，行数再变也不用回来改留白；
+  2. 768–1023 宽顶栏导航逐字竖排——桌面导航断点 `md` 改 `lg`，与底栏同一个断点；
+  3. 管理员 10 项在大屏上「设置」被裁掉——这是本次新增入口带来的回归：导航项内边距 12 改 8px、
+     用户名徽章上限 96 改 80px（加 `title` 显示全名）；
+  4. 键盘焦点被 sticky 栏挡住——两条栏的实际高度写进 `scroll-padding`。
+- **测试**：API +41（领域 30、路由 8、`replay_question` 3），全量 6862 通过；Web +21 共 412；
+  typecheck / lint / build 通过。
+- **真实验证**：一次性 API + 临时库，Chrome 视口仿真 320–1920 宽；功能、布局矩阵、57 次页面加载
+  控制台 0 脚本异常。证据：`docs/evidence/mistake-book-2026-12/README.md`。
+- **不在本 PR**：没作答的题不产生学习事件，不进错题本；Android / HarmonyOS 客户端入口；生产部署
+  （需重建 api 与 web 两个镜像）；9–10 个一级入口要不要归并（产品决策）。
+
+## 语音 —— STT 评估：Fun-ASR-Nano（GPU）不换；更正 ASR 基线；转写请求必须显式带 model
+
+- **结论**：25 句合成样本上 Fun-ASR-Nano 的字错率比生产 SenseVoice（CPU）低 0.3–0.8 个百分点，
+  但延迟是 2.7–3.2 倍（中位 0.37–0.42 s 对 0.13 s），常驻约 3700 MiB 显存，占着显卡时朗读首包
+  慢 0.5–0.6 s。不换。
+- **发现并修掉一个工具缺陷**：延迟基准的转写请求不带 `model`，服务端一律按 Fun-ASR-Nano 处理
+  并把它加载进运行中的进程——一次基准把生产识别服务从 2019 MiB 撑到 5449 MiB（约 10 分钟；
+  用户功能不受影响，重启后恢复）。基准与新的评估工具都显式带 `model`，各有契约测试。
+- **更正**：12-02 证据 §2 与 ADR-002 里的「SenseVoice：5.6 s 音频 1.19 s、RTF 0.2」测的其实是
+  Fun-ASR-Nano 跑在 CPU 上；SenseVoice 实测 176 / 332 / 393 ms（RTF 0.02–0.03）。
+- **工具**：`tools/voice/stt_compare_eval.py`（字错率 / 延迟 / TTS 首包影响的 A/B）；
+  `voice_latency_bench.py --asr-model`。
+- **证据**：`docs/evidence/voice-upgrade-2026-12/README.md` §10。
+
+## 运维 —— 修正 #532 的副作用：`GIT_SHA` 构建参数挪到 Dockerfile 末尾
+
+- **问题**：#532 把 `ARG GIT_SHA` / `LABEL` / `ENV` 三行放在了 `FROM` 之后。构建参数的值一变，
+  从它第一次被使用的那一行起缓存全部失效——每换一个提交重建镜像，apt 与 pip 都从头再来。
+- **本机复现**（离线、同形状的小 Dockerfile，一步 15 秒的 `RUN`）：参数在前时，换提交重建 16 s，
+  同一提交重建 1 s；参数挪到 `RUN` 之后，换提交重建 1 s。仓库真实 Dockerfile 修复后换提交重建 1 s、
+  10 层全部命中，镜像内的提交号随之更新。
+- **改动**：三行移到所有 `RUN` / `COPY` 之后（`CMD` 之前），其余内容与 #532 之前逐行相同。
+- **测试**：+1——`ARG GIT_SHA` 必须排在所有 `RUN` / `COPY` / `ADD` 之后，防止以后又被挪回去。
+
+## 生产 —— api 镜像切到 `m24-production-v1`：fastapi 0.165 上线，镜像第一次自己报出提交
+
+- **做了什么**：合并 #488（fastapi 0.118 → 0.165）与 #532（镜像带源码提交）后重建并切换生产 api
+  （只改 `AIOS_IMAGE_TAG` 一行，web 未重建），同步 drift-watch 锚点。
+- **升级前对比**：在无网络的一次性容器里导出两版 OpenAPI 文档——操作数 178 → 178、操作定义零变化，
+  194 个 schema 只有三处纯增量（上传体的 `contentMediaType` 标注、`ValidationError` 的 `ctx` / `input`）。
+- **结果**：api 容器 8 秒 healthy，本地与公网端点均 200；`GET /api/v1/version` 首次返回真实提交
+  `f76d24b`，与镜像标签、容器内 198 个文件的逐一比对三处一致；许可证 UNKNOWN 0/20。
+- **证据**：`docs/evidence/drift-watch-anchors-2026-12/README.md` §7。
+
+## 运维 —— API 镜像带源码提交：`/api/v1/version` 不再是 `not_available`
+
+- **问题**：镜像不带 `.git`，`git_commit` 只能在容器里问 git，结果恒为 `not_available`。镜像对应哪个
+  提交只能靠构建时间，或像 m23 那次逐文件比对 198 个文件。
+- **改动**：Dockerfile 新增构建参数 `GIT_SHA`，写进环境变量 `AIOS_GIT_COMMIT`（`/api/v1/version`
+  优先读它，取前 7 位）和镜像标签 `org.opencontainers.image.revision`。注入值不是 7 位 / 40 位
+  十六进制就当没设，回落到原有逻辑——未传参数时照旧 `not_available`，不虚报；源码检出里的行为不变。
+- **流程**：`docs/PUBLIC_EDGE_DEPLOYMENT.md` §8 写明生产构建必须带
+  `--build-arg GIT_SHA=$(git rev-parse HEAD)`，以及切换后两处的核对命令。
+- **测试**：+12——注入优先与截断、8 种非法注入值被忽略、未注入时读仓库、`/version` 端点、
+  Dockerfile 与运维手册的契约。
+- **不在本 PR**：Web 镜像还没有这个参数；drift-watch 锚点也还没把提交纳入校验。
+
 ## 生产 —— api 镜像切到 `m23-production-v1`，drift-watch 锚点同步
 
 - **做了什么**：合并 #527（许可证读取支持 PEP 639）与 #529（依赖批量升级）后重建 api 镜像并切换生产

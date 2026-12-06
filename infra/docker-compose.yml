@@ -17,10 +17,20 @@ name: ai-learning-os
 # 幂等 up -d --no-build；本策略是容器面兜底。已存在的容器需一次 up -d 重建
 # 才能获得该策略（compose 首次应用时的预期行为）。
 
+# 容器日志轮转：json-file 驱动默认不限大小，长驻服务会把宿主磁盘慢慢写满。每个
+# 服务最多 5 个文件 × 20MB（七个长驻服务合计上限 700MB）。已存在的容器要重建
+# 一次才生效（与 M14-06 restart 策略同款：compose 首次应用时的预期行为）。
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_USER: aios
       POSTGRES_PASSWORD: aios
@@ -39,6 +49,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "127.0.0.1:6379:6379"
     healthcheck:
@@ -61,6 +72,7 @@ services:
     # 显式改此 tag + Dockerfile ARG（无浮动 tag 漂移面）
     image: aios/minio:RELEASE.2025-10-15T17-29-55Z
     restart: unless-stopped
+    logging: *default-logging
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: aios
@@ -90,6 +102,7 @@ services:
     # M7-06: 应用回滚锚点 —— 发布时 docker tag 固化版本镜像；回滚 = AIOS_IMAGE_TAG=<旧tag> up -d --no-build
     image: aios/api:${AIOS_IMAGE_TAG:-local}
     restart: unless-stopped
+    logging: *default-logging
     environment:
       APP_ENV: ${AIOS_APP_ENV:-docker}
       # M9-06: 宿主绑定意图传入 API（容器内 env 名对齐 settings 字段 host_bind_ip）
@@ -242,8 +255,14 @@ services:
         condition: service_healthy
 
   livekit:
-    image: livekit/livekit-server:latest
+    # LiveKit 镜像 digest pin——`latest` 是浮动 tag，一次 pull 就可能悄悄换掉生产
+    # 信令面。digest = 固定时生产在跑的 v1.13.6（镜像标签 org.opencontainers.image.
+    # version；2026-12-06 核对运行中容器的 RepoDigests）。升级 = 显式改 digest 并走
+    # 镜像采纳流程（同 searxng / MinIO）；restore preflight 的 REGISTRY_IMAGE_ANCHORS
+    # 精确匹配此引用，契约测试交叉锁定。
+    image: livekit/livekit-server@sha256:e37d68f172556d02aa77968b9fc55ef481468c0315fa38e4fa6c56ce72e3a815
     restart: unless-stopped
+    logging: *default-logging
     # M9-07/M9-08: --keys 与 API 共用同一组凭据；config 可切换 local/public
     # （AIOS_LIVEKIT_CONFIG，public 版 use_external_ip=true 适合公网自动探测）；
     # --node-ip 显式通告媒体地址：AIOS_LIVEKIT_EXTERNAL_IP 显式优先（M9-08
@@ -285,6 +304,7 @@ services:
     # 同 tag 发布/回滚 = 显式同时设置 AIOS_IMAGE_TAG 与 AIOS_WEB_IMAGE_TAG。
     image: aios/web:${AIOS_WEB_IMAGE_TAG:-local}
     restart: unless-stopped
+    logging: *default-logging
     environment:
       NODE_ENV: production
       # Next standalone server.js 读 HOSTNAME 作为绑定地址；容器默认 HOSTNAME=容器 ID
@@ -317,6 +337,7 @@ services:
     # 详见 docs/evidence/m14-66-searxng-local-provider/
     image: docker.io/searxng/searxng@sha256:6869f20676fd91e3f856bcaefc510bc363fdd126f7bd860f49f2ffcb3b305da0
     restart: unless-stopped
+    logging: *default-logging
     environment:
       # 生产 secret 注入路径：AIOS_SEARXNG_SECRET 优先，回落通用
       # SEARXNG_SECRET，均未设 = dev 占位（与 ./searxng/settings.yml 的

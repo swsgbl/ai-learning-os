@@ -1,6 +1,6 @@
 # 来源登记表
 
-访问与核验日期：2026-08-30  
+访问与核验日期：2026-08-30（§1–§4）；2026-12-06（§5–§6）  
 验证方式：官方站点/官方文档/官方 GitHub 或权威机构页面优先；上传报告仅作候选线索。
 
 ## 1. E1 官方开源项目
@@ -94,3 +94,50 @@
 | `元宝调研：辅助学习AI智能体OS深度调研与实施方案.md` | 受控学习中枢和状态机。 | 作为 v1 设计输入。 |
 | `AI_Learning_OS_2026_FINAL_DESIGN.md` | v1 长文草案。 | 已由 docs v2 拆分替代。 |
 | `www.grok-sandbox.com.txt` | 无有效内容。 | 不作为依据。 |
+
+## 5. K12 开放课程与教学资源（2026-12-06）
+
+每行都读过官方许可页、条款页或官方仓库。标「复核」的行由维护者当天再次读取确认；其余行由调研代理读取官方页后记录。对应的入库建议初值见 `10_COURSE_SOURCE_SEEDS.md` 附录 A。
+
+| 来源 | URL | 核验事实 | 授权注意 |
+|---|---|---|---|
+| 国家中小学智慧教育平台 | https://basic.smartedu.cn/ | 教育部教育技术与资源发展中心（中央电化教育馆）主办，小初高全学段。 | 需登录；协议禁止商用、禁止自动程序获取内容、禁止未经授权公开展示；没有授权下载与再分发。 |
+| 智慧教育平台用户协议 | `https://api.ykt.cbern.com.cn/zxx/agreement/smartedu/用户协议.html` | 原文：「未经我们及他人（如涉及）事先明确书面许可，自行或委托他人以任何方式（包括但不限于机器人软件、蜘蛛软件、爬虫软件等任何自动程序、脚本、软件）获取本平台的服务、内容、数据」。 | 只收录入口与公开元数据。 |
+| Khan Academy 内容使用帮助 | https://support.khanacademy.org/hc/en-us/articles/202262954 | 内容为 CC BY-NC-SA；须署名并附「All Khan Academy content is available for free at (www.khanacademy.org)」。 | 非商业分享与改编可以；平台本身不对外授权。 |
+| Khan Academy 条款说明 | https://support.khanacademy.org/hc/en-us/articles/42929097425037 | 「You may only use our Services for personal, non-commercial use」；禁止抓取；禁止用其内容或数据训练、测试 AI 模型。 | 只链接、不做自动抓取。中文站 `zh.khanacademy.org` 存在，覆盖范围未确认。 |
+| CK-12 Terms of Use | https://info.ck12.org/terms-of-use-2013 | 「CK-12 content is released under Creative Commons Attribution-Noncommercial 3.0 Unported (CC BY-NC) License」。 | 商用须另签许可；图库照片不得再分发。 |
+| PhET Licensing（复核） | https://phet.colorado.edu/en/licensing | 「all commercial use of PhET simulations requires a commercial license from the University of Colorado Boulder」；教学非商业使用免费；署名「Simulation by PhET Interactive Simulations, University of Colorado Boulder, licensed under CC BY-NC 4.0 (https://phet.colorado.edu)」。 | PhET 名称与 Logo 用于推广须另行许可。 |
+| PhET 历史版模拟协议 | 官方 Historical Software Agreement 页（自 Licensing 页「Full Text Agreements」进入） | 调研记录：2026-03-29 之前发布的模拟为 CC BY 4.0，可商用；之后发布的为 CC BY-NC 4.0。 | 入库前逐个模拟程序核对所属版本。 |
+| phetsims/scenery（复核） | https://github.com/phetsims/scenery | MIT。 | 代码许可，不代表模拟内容的许可。 |
+| CS Unplugged About | https://csunplugged.org/en/about/ | 「they are released under a Creative Commons Attribution-ShareAlike licence, so you can copy, share and modify the material」（CC BY-SA 4.0）。 | 含商用，须署名、相同方式共享。 |
+| CS Unplugged 简体中文 | https://csunplugged.org/zh-hans/ | 官方简体中文版存在。 | 翻译完成度未确认。 |
+| Illustrative Mathematics Licensing（复核） | https://illustrativemathematics.org/licensing/ | 「Commercial and non-commercial uses are licensed under CC BY 4.0… No license is required from IM」；「Non-commercial uses are licensed under CC BY-NC 4.0」；v.360 商用须 Restricted Use License。 | IM 注册商标不在 CC 范围内。 |
+| Open Up Resources Licensing Questions | https://www.openupresources.org/help-support/licensing-questions | OUR 6–8 Math 第 1、2 版等为 CC BY 4.0；第 3 版、K–5 Math 等为 CC BY-NC 4.0；单元评估「do not fall under the Creative Commons License… All rights reserved」。 | 再分发须逐页标注「Download at openupresources.org」。 |
+| Scratch Foundation GitHub（复核） | https://github.com/scratchfoundation | `scratch-gui`、`scratch-vm`、`scratch-desktop` 为 AGPL-3.0，`scratch-blocks` 为 Apache-2.0。 | 自建须遵守 AGPL；商标指南限制第三方命名与推广。 |
+| Scratch Terms of Service | https://mitscratch.freshdesk.com/en/support/solutions/articles/4000219182 | 调研记录：服务仅限个人非商业使用；其他用户的用户项目仅获个人使用许可。 | 网站内容不入库。 |
+| Wikimedia Commons Licensing | https://commons.wikimedia.org/wiki/Commons:Licensing | 「Wikimedia Commons only accepts free content」；逐项自由许可或公有领域。 | 每个文件按其页面标注的许可与署名要求处理。 |
+| 国家开放大学终身教育平台 / 学堂在线 | https://le.ouchn.cn/ 、https://www.xuetangx.com/ | 两站可访问；许可条款页为脚本渲染，未能读取。 | 未确认，进人工审核队列。 |
+
+## 6. 参考项目与工具（2026-12-06）
+
+用户 2026-12-06 提出的参考清单，逐项核实后的结论。标「复核」的行经 GitHub API 再次确认许可证、star 数与最近推送日期。
+
+| 来源 | URL | 核验事实 | 吸收点与边界 |
+|---|---|---|---|
+| 小马错题本（fork） | https://github.com/margrop/wrong-notebook | MIT（复核）；735 stars；最近推送 2026-12-06；Next.js 16 + React 19 + SQLite。 | 拍照识题走云端多模态模型（自带 Key）；艾宾浩斯固定间隔 1、2、4、7、15、30 天；组卷打印（A/B 卷、答案页开关、存 PDF）；导出 JSON / Excel / Word。 |
+| 小马错题本（原仓库） | https://github.com/wttwins/wrong-notebook | 没有 LICENSE 文件（复核）；893 stars；最近推送 2026-11-06。 | 只作功能参考，不复用代码。 |
+| DeepStudent | https://github.com/helixnow/deep-student | AGPL-3.0（复核）；489 stars；最近推送 2026-12-06；Electron + React。 | 自带 Key 接 15 个模型渠道与本地 Ollama；本地优先（SQLite + LanceDB）；教材阅读带标注与出处回跳；FSRS-6 间隔复习，`.apkg` 双向导入导出；13 种题型 9 种练习模式；作文按 10 种量规批改。 |
+| Umi-OCR | https://github.com/hiroi-sora/Umi-OCR | MIT（复核）；49,265 stars；最近推送 2025-11-20。 | 完全离线，内置 PaddleOCR-json 与 RapidOCR-json，提供 HTTP 接口。砚席的扫描件解析链用的就是同一引擎家族（RapidOCR）。 |
+| LeechBlock NG | https://github.com/proginosko/LeechBlockNG | MPL-2.0（复核）；1,109 stars；Firefox / Chrome / Edge 扩展。 | 站点分组、按时段与时长屏蔽、锁定模式、密码保护；官方声明不适用于家长控制。 |
+| Anki | https://github.com/ankitects/anki | 桌面端 AGPL-3.0-or-later（LICENSE 原文含 BSD-3 例外条款，GitHub API 无法自动归类）；33,290 stars；最近推送 2026-12-05。 | 同步服务器开源、可自建，但同步协议不是稳定接口；收藏文件 `.anki2` 是 SQLite。 |
+| py-fsrs | https://github.com/open-spaced-repetition/py-fsrs | MIT（复核）；544 stars；最近推送 2026-11-29。 | 砚席的 FSRS 复习适配层用的就是它；错题本的状态判定走 FSRS-lite 重放，与复习队列同一口径。 |
+| Scratch 3.0 源代码 | https://github.com/scratchfoundation | 见 §5。 | 图形化编程启蒙的参照；AGPL 与商标限制决定了只能自建、不能借名。 |
+| Python | https://github.com/python/cpython | 仓库 LICENSE 为 PSF License Version 2（GitHub API 无法自动归类）。 | 编程学习入门语言。 |
+| VS Code | https://github.com/microsoft/vscode | 源码 MIT（复核）。 | 微软官方发行的二进制按微软软件许可条款，不等同开源许可；VSCodium 是 MIT 许可的构建。 |
+| AIMistakeTracker | https://apps.microsoft.com/detail/9nd05z0wmq3n | 只找到 Microsoft Store 页面；没有官网、公开仓库或许可声明。 | 未确认，不列为参考。 |
+| PotPlayer | https://potplayer.tv | 闭源免费软件；EULA：未经许可不得用于商业服务，禁止再分发与逆向。 | 非开源。 |
+| VLC | https://www.videolan.org/vlc/ | 官方法律页写明 GNU GPL v2。 | 开源。 |
+| 豆包 / 讯飞星火 PC 版 | https://www.doubao.com/download/desktop 、https://xinghuo.xfyun.cn/desk | 专有免费客户端，非开源。 | — |
+| Windows 家庭安全 | https://www.microsoft.com/en-us/microsoft-365/family-safety | 随 Microsoft 账户免费，内置；网页过滤要求用 Edge；免费与订阅的边界官方页未逐项列明。 | 系统自带的家长管控。 |
+| Cold Turkey | https://getcoldturkey.com | 非开源；有免费版，Pro 为一次性买断。 | 更正：它不是开源软件。 |
+| FocusOn | — | 找不到可与「桌面管控工具」对应的权威项目。 | 更正：从参考清单中剔除。 |

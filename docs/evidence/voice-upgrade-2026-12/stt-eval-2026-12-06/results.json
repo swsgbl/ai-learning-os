@@ -1,0 +1,1264 @@
+{
+ "engines": {
+  "sensevoice-cpu": {
+   "endpoint": "http://127.0.0.1:8010/v1",
+   "model": "sensevoice"
+  },
+  "funasr-nano-gpu": {
+   "endpoint": "http://127.0.0.1:8012/v1",
+   "model": "fun-asr-nano"
+  }
+ },
+ "summary": {
+  "synthetic-clean/sensevoice-cpu": {
+   "n": 25,
+   "scored": 25,
+   "corpus_cer": 0.0267,
+   "mean_cer": 0.0204,
+   "exact": 18,
+   "latency_p50_ms": 136,
+   "latency_p90_ms": 171,
+   "latency_max_ms": 198,
+   "rtf_median": 0.037
+  },
+  "synthetic-clean/funasr-nano-gpu": {
+   "n": 25,
+   "scored": 25,
+   "corpus_cer": 0.024,
+   "mean_cer": 0.0186,
+   "exact": 19,
+   "latency_p50_ms": 366,
+   "latency_p90_ms": 713,
+   "latency_max_ms": 858,
+   "rtf_median": 0.124
+  },
+  "synthetic-degraded/sensevoice-cpu": {
+   "n": 25,
+   "scored": 25,
+   "corpus_cer": 0.048,
+   "mean_cer": 0.043,
+   "exact": 17,
+   "latency_p50_ms": 131,
+   "latency_p90_ms": 154,
+   "latency_max_ms": 176,
+   "rtf_median": 0.034
+  },
+  "synthetic-degraded/funasr-nano-gpu": {
+   "n": 25,
+   "scored": 25,
+   "corpus_cer": 0.04,
+   "mean_cer": 0.0366,
+   "exact": 18,
+   "latency_p50_ms": 415,
+   "latency_p90_ms": 629,
+   "latency_max_ms": 739,
+   "rtf_median": 0.13
+  },
+  "real/sensevoice-cpu": {
+   "n": 3,
+   "scored": 1,
+   "corpus_cer": 0.0,
+   "mean_cer": 0.0,
+   "exact": 1,
+   "latency_p50_ms": 121,
+   "latency_p90_ms": 147,
+   "latency_max_ms": 147,
+   "rtf_median": 0.045
+  },
+  "real/funasr-nano-gpu": {
+   "n": 3,
+   "scored": 1,
+   "corpus_cer": 0.0,
+   "mean_cer": 0.0,
+   "exact": 1,
+   "latency_p50_ms": 303,
+   "latency_p90_ms": 362,
+   "latency_max_ms": 362,
+   "rtf_median": 0.11
+  }
+ },
+ "impact": {
+  "tts_first_packet_idle_ms": [
+   2267,
+   2348,
+   1846,
+   1852,
+   1774
+  ],
+  "tts_first_packet_asr_busy_ms": [
+   2071,
+   2364,
+   2631,
+   2323,
+   2456
+  ]
+ },
+ "rows": [
+  {
+   "id": "00",
+   "condition": "synthetic-clean",
+   "category": "short",
+   "ref": "这道题我不会。",
+   "file": "00.wav",
+   "audio_s": 1.4,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 80.6,
+    "raw": "这道题我不会",
+    "norm": "这道题我不会",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 227.9,
+    "raw": "这道题我不会。",
+    "norm": "这道题我不会",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "00",
+   "condition": "synthetic-degraded",
+   "category": "short",
+   "ref": "这道题我不会。",
+   "file": "00.wav",
+   "audio_s": 1.4,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 183.3,
+    "raw": "这道题我不会。",
+    "norm": "这道题我不会",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 71.1,
+    "raw": "这道题我不会",
+    "norm": "这道题我不会",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "01",
+   "condition": "synthetic-clean",
+   "category": "short",
+   "ref": "第三题选什么？",
+   "file": "01.wav",
+   "audio_s": 1.4,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 84.8,
+    "raw": "第三题选什么",
+    "norm": "第3题选什么",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 281.5,
+    "raw": "第三题选什么？",
+    "norm": "第3题选什么",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "01",
+   "condition": "synthetic-degraded",
+   "category": "short",
+   "ref": "第三题选什么？",
+   "file": "01.wav",
+   "audio_s": 1.4,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 198.3,
+    "raw": "第三题选什么？",
+    "norm": "第3题选什么",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 73.5,
+    "raw": "第三题选什么",
+    "norm": "第3题选什么",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "02",
+   "condition": "synthetic-clean",
+   "category": "short",
+   "ref": "先复习，再看错因报告。",
+   "file": "02.wav",
+   "audio_s": 2.36,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 98.5,
+    "raw": "先复习再看错音报告",
+    "norm": "先复习再看错音报告",
+    "cer": 0.1111
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 307.9,
+    "raw": "先复习再看错音报告。",
+    "norm": "先复习再看错音报告",
+    "cer": 0.1111
+   }
+  },
+  {
+   "id": "02",
+   "condition": "synthetic-degraded",
+   "category": "short",
+   "ref": "先复习，再看错因报告。",
+   "file": "02.wav",
+   "audio_s": 2.36,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 266.9,
+    "raw": "全复习再看扩音报告。",
+    "norm": "全复习再看扩音报告",
+    "cer": 0.3333
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 99.0,
+    "raw": "全复习再看扩音报告",
+    "norm": "全复习再看扩音报告",
+    "cer": 0.3333
+   }
+  },
+  {
+   "id": "03",
+   "condition": "synthetic-clean",
+   "category": "short",
+   "ref": "帮我讲讲这个知识点。",
+   "file": "03.wav",
+   "audio_s": 2.2,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 97.5,
+    "raw": "帮我讲讲这个知识点",
+    "norm": "帮我讲讲这个知识点",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 247.0,
+    "raw": "帮我讲讲这个知识点。",
+    "norm": "帮我讲讲这个知识点",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "03",
+   "condition": "synthetic-degraded",
+   "category": "short",
+   "ref": "帮我讲讲这个知识点。",
+   "file": "03.wav",
+   "audio_s": 2.2,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 334.8,
+    "raw": "帮我讲讲这个知识点。",
+    "norm": "帮我讲讲这个知识点",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 82.8,
+    "raw": "帮我讲讲这个知识点",
+    "norm": "帮我讲讲这个知识点",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "04",
+   "condition": "synthetic-clean",
+   "category": "short",
+   "ref": "再来一遍。",
+   "file": "04.wav",
+   "audio_s": 0.84,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 74.2,
+    "raw": "再来一遍",
+    "norm": "再来1遍",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 240.1,
+    "raw": "再来一遍。",
+    "norm": "再来1遍",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "04",
+   "condition": "synthetic-degraded",
+   "category": "short",
+   "ref": "再来一遍。",
+   "file": "04.wav",
+   "audio_s": 0.84,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 275.0,
+    "raw": "再来一遍。",
+    "norm": "再来1遍",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 61.6,
+    "raw": "再来一遍",
+    "norm": "再来1遍",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "05",
+   "condition": "synthetic-clean",
+   "category": "short",
+   "ref": "我读完了。",
+   "file": "05.wav",
+   "audio_s": 1.24,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 72.1,
+    "raw": "我读完了",
+    "norm": "我读完了",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 205.9,
+    "raw": "我读完了。",
+    "norm": "我读完了",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "05",
+   "condition": "synthetic-degraded",
+   "category": "short",
+   "ref": "我读完了。",
+   "file": "05.wav",
+   "audio_s": 1.24,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 207.3,
+    "raw": "我读完了。",
+    "norm": "我读完了",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 74.9,
+    "raw": "我读完了",
+    "norm": "我读完了",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "06",
+   "condition": "synthetic-clean",
+   "category": "sentence",
+   "ref": "说出学习目标即可定制专属课程，练完看错因报告。",
+   "file": "06.wav",
+   "audio_s": 5.68,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 171.3,
+    "raw": "说出学习目标即可定制专属课程练完看错音报告",
+    "norm": "说出学习目标即可定制专属课程练完看错音报告",
+    "cer": 0.0476
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 753.6,
+    "raw": "说出学习目标即可定制专属课程，练完看错音报告。",
+    "norm": "说出学习目标即可定制专属课程练完看错音报告",
+    "cer": 0.0476
+   }
+  },
+  {
+   "id": "06",
+   "condition": "synthetic-degraded",
+   "category": "sentence",
+   "ref": "说出学习目标即可定制专属课程，练完看错因报告。",
+   "file": "06.wav",
+   "audio_s": 5.68,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 512.0,
+    "raw": "说出学习目标即可定制专属课程，练完看错音报告。",
+    "norm": "说出学习目标即可定制专属课程练完看错音报告",
+    "cer": 0.0476
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 154.2,
+    "raw": "说出学习目标即可定制专属课程练完看错音报告",
+    "norm": "说出学习目标即可定制专属课程练完看错音报告",
+    "cer": 0.0476
+   }
+  },
+  {
+   "id": "07",
+   "condition": "synthetic-clean",
+   "category": "sentence",
+   "ref": "今天的学习计划是先做二十道错题，再朗读一篇课文。",
+   "file": "07.wav",
+   "audio_s": 5.04,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 139.6,
+    "raw": "今天的学习计划是先做二十道错题再朗读一篇课文",
+    "norm": "今天的学习计划是先做20道错题再朗读1篇课文",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 650.2,
+    "raw": "今天的学习计划是先做20道错题，再朗读一篇课文。",
+    "norm": "今天的学习计划是先做20道错题再朗读1篇课文",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "07",
+   "condition": "synthetic-degraded",
+   "category": "sentence",
+   "ref": "今天的学习计划是先做二十道错题，再朗读一篇课文。",
+   "file": "07.wav",
+   "audio_s": 5.04,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 579.7,
+    "raw": "今天的学习计划是先做20道错题，再朗读一篇课文。",
+    "norm": "今天的学习计划是先做20道错题再朗读1篇课文",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 150.4,
+    "raw": "今天的学习计划是先做二十道错题再朗读一篇课文",
+    "norm": "今天的学习计划是先做20道错题再朗读1篇课文",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "08",
+   "condition": "synthetic-clean",
+   "category": "sentence",
+   "ref": "我想在考试前把函数这一章重新过一遍。",
+   "file": "08.wav",
+   "audio_s": 3.68,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 125.2,
+    "raw": "我想在考试前把函数这一章重新过一遍",
+    "norm": "我想在考试前把函数这1章重新过1遍",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 419.7,
+    "raw": "我想在考试前把函数这一章重新过一遍。",
+    "norm": "我想在考试前把函数这1章重新过1遍",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "08",
+   "condition": "synthetic-degraded",
+   "category": "sentence",
+   "ref": "我想在考试前把函数这一章重新过一遍。",
+   "file": "08.wav",
+   "audio_s": 3.68,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 521.1,
+    "raw": "我想在考试前把函数这一章重新过一遍。",
+    "norm": "我想在考试前把函数这1章重新过1遍",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 123.9,
+    "raw": "我想在考试前把函数这一章重新过一遍",
+    "norm": "我想在考试前把函数这1章重新过1遍",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "09",
+   "condition": "synthetic-clean",
+   "category": "sentence",
+   "ref": "请把这篇课文的第三段读给我听。",
+   "file": "09.wav",
+   "audio_s": 3.12,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 113.9,
+    "raw": "请把这篇课文的第三段读给我听",
+    "norm": "请把这篇课文的第3段读给我听",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 297.8,
+    "raw": "请把这篇课文的第三段读给我听。",
+    "norm": "请把这篇课文的第3段读给我听",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "09",
+   "condition": "synthetic-degraded",
+   "category": "sentence",
+   "ref": "请把这篇课文的第三段读给我听。",
+   "file": "09.wav",
+   "audio_s": 3.12,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 414.6,
+    "raw": "请把这篇课文的第三段读给我听。",
+    "norm": "请把这篇课文的第3段读给我听",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 116.8,
+    "raw": "请把这篇课文的第三段读给我听",
+    "norm": "请把这篇课文的第3段读给我听",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "10",
+   "condition": "synthetic-clean",
+   "category": "sentence",
+   "ref": "老师，这道题的第二步为什么要用换元法？",
+   "file": "10.wav",
+   "audio_s": 3.96,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 140.4,
+    "raw": "老师这道题的第二步为什么要用换元法",
+    "norm": "老师这道题的第2步为什么要用换元法",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 406.1,
+    "raw": "老师，这道题的第二步为什么要用换元法？",
+    "norm": "老师这道题的第2步为什么要用换元法",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "10",
+   "condition": "synthetic-degraded",
+   "category": "sentence",
+   "ref": "老师，这道题的第二步为什么要用换元法？",
+   "file": "10.wav",
+   "audio_s": 3.96,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 514.3,
+    "raw": "老师，这道题的第二步为什么要用换元法？",
+    "norm": "老师这道题的第2步为什么要用换元法",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 121.5,
+    "raw": "老师这道题的第二步为什么要用换元法",
+    "norm": "老师这道题的第2步为什么要用换元法",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "11",
+   "condition": "synthetic-clean",
+   "category": "sentence",
+   "ref": "连接服务器之后，在设置页面注册或登录账号。",
+   "file": "11.wav",
+   "audio_s": 3.92,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 129.7,
+    "raw": "连接服务器之后再设置页面注册或登录账号",
+    "norm": "连接服务器之后再设置页面注册或登录账号",
+    "cer": 0.0526
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 514.0,
+    "raw": "连接服务器之后，再设置页面注册或登录账号。",
+    "norm": "连接服务器之后再设置页面注册或登录账号",
+    "cer": 0.0526
+   }
+  },
+  {
+   "id": "11",
+   "condition": "synthetic-degraded",
+   "category": "sentence",
+   "ref": "连接服务器之后，在设置页面注册或登录账号。",
+   "file": "11.wav",
+   "audio_s": 3.92,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 527.6,
+    "raw": "连接服务器之后，再设置页面注册或登录账号。",
+    "norm": "连接服务器之后再设置页面注册或登录账号",
+    "cer": 0.0526
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 130.7,
+    "raw": "连接服务器之后再设置页面注册或登录账号",
+    "norm": "连接服务器之后再设置页面注册或登录账号",
+    "cer": 0.0526
+   }
+  },
+  {
+   "id": "12",
+   "condition": "synthetic-clean",
+   "category": "sentence",
+   "ref": "练完看错因报告，哪里不会就点开看讲解。",
+   "file": "12.wav",
+   "audio_s": 4.68,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 141.5,
+    "raw": "练完看错音报告哪里不会就点开看讲解",
+    "norm": "练完看错音报告哪里不会就点开看讲解",
+    "cer": 0.0588
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 713.4,
+    "raw": "练完看错音报告，哪里不会就点开看讲解。",
+    "norm": "练完看错音报告哪里不会就点开看讲解",
+    "cer": 0.0588
+   }
+  },
+  {
+   "id": "12",
+   "condition": "synthetic-degraded",
+   "category": "sentence",
+   "ref": "练完看错因报告，哪里不会就点开看讲解。",
+   "file": "12.wav",
+   "audio_s": 4.68,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 601.4,
+    "raw": "练完看错音报告，哪里不会就点开看讲解。",
+    "norm": "练完看错音报告哪里不会就点开看讲解",
+    "cer": 0.0588
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 147.3,
+    "raw": "练完看错音报告哪里不会就点开看讲解",
+    "norm": "练完看错音报告哪里不会就点开看讲解",
+    "cer": 0.0588
+   }
+  },
+  {
+   "id": "13",
+   "condition": "synthetic-clean",
+   "category": "number",
+   "ref": "今天是2026年12月3日，星期四。",
+   "file": "13.wav",
+   "audio_s": 4.92,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 145.4,
+    "raw": "今天是二零二六年十二月三日星期四",
+    "norm": "今天是2026年12月3日星期4",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 427.9,
+    "raw": "今天是2026年12月3日，星期四。",
+    "norm": "今天是2026年12月3日星期4",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "13",
+   "condition": "synthetic-degraded",
+   "category": "number",
+   "ref": "今天是2026年12月3日，星期四。",
+   "file": "13.wav",
+   "audio_s": 4.92,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 538.2,
+    "raw": "今天是二零二六年十二月三日星期四",
+    "norm": "今天是2026年12月3日星期4",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 158.6,
+    "raw": "今天是二零二六年十二月三日星期四",
+    "norm": "今天是2026年12月3日星期4",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "14",
+   "condition": "synthetic-clean",
+   "category": "number",
+   "ref": "这次考了92.5分，比上次高了6.5分。",
+   "file": "14.wav",
+   "audio_s": 4.72,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 144.3,
+    "raw": "这次考了九十二点五分比上次高了六点五分",
+    "norm": "这次考了92.5分比上次高了6.5分",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 857.7,
+    "raw": "这次考了92.5分，比上次高了6.5分。",
+    "norm": "这次考了92.5分比上次高了6.5分",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "14",
+   "condition": "synthetic-degraded",
+   "category": "number",
+   "ref": "这次考了92.5分，比上次高了6.5分。",
+   "file": "14.wav",
+   "audio_s": 4.72,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 739.1,
+    "raw": "这次考了92.5分，比上次高了6.5分。",
+    "norm": "这次考了92.5分比上次高了6.5分",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 137.5,
+    "raw": "这次考了九十二点五分比上次高了六点五分",
+    "norm": "这次考了92.5分比上次高了6.5分",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "15",
+   "condition": "synthetic-clean",
+   "category": "number",
+   "ref": "第3章第18页第2题。",
+   "file": "15.wav",
+   "audio_s": 3.64,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 135.7,
+    "raw": "第三章第十八页第二题",
+    "norm": "第3章第18页第2题",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 267.3,
+    "raw": "第三章第十八页第二题。",
+    "norm": "第3章第18页第2题",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "15",
+   "condition": "synthetic-degraded",
+   "category": "number",
+   "ref": "第3章第18页第2题。",
+   "file": "15.wav",
+   "audio_s": 3.64,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 268.4,
+    "raw": "第三章第十八页第二题",
+    "norm": "第3章第18页第2题",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 131.9,
+    "raw": "第三章第十八页第二题",
+    "norm": "第3章第18页第2题",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "16",
+   "condition": "synthetic-clean",
+   "category": "number",
+   "ref": "一共错了12道，正确率是百分之八十七点五。",
+   "file": "16.wav",
+   "audio_s": 4.6,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 141.1,
+    "raw": "一共错了十二道正确率是百分之八十七点五",
+    "norm": "1共错了12道正确率是87.5",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 359.3,
+    "raw": "一共错了十二道，正确率是百分之八十七点五。",
+    "norm": "1共错了12道正确率是87.5",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "16",
+   "condition": "synthetic-degraded",
+   "category": "number",
+   "ref": "一共错了12道，正确率是百分之八十七点五。",
+   "file": "16.wav",
+   "audio_s": 4.6,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 523.8,
+    "raw": "一共错了十二道，正确率是百分之八十七点五。",
+    "norm": "1共错了12道正确率是87.5",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 143.0,
+    "raw": "一共错了十二道正确率是百分之八十七点五",
+    "norm": "1共错了12道正确率是87.5",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "17",
+   "condition": "synthetic-clean",
+   "category": "number",
+   "ref": "会议从上午9点40分开始，持续一个半小时。",
+   "file": "17.wav",
+   "audio_s": 4.28,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 134.4,
+    "raw": "会议从上午九点四十分开始持续一个半小时",
+    "norm": "会议从上午9.40分开始持续1个半小时",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 510.4,
+    "raw": "会议从上午九点四十分开始，持续一个半小时。",
+    "norm": "会议从上午9.40分开始持续1个半小时",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "17",
+   "condition": "synthetic-degraded",
+   "category": "number",
+   "ref": "会议从上午9点40分开始，持续一个半小时。",
+   "file": "17.wav",
+   "audio_s": 4.28,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 483.9,
+    "raw": "会议从上午九点四十分开始，持续一个半小时。",
+    "norm": "会议从上午9.40分开始持续1个半小时",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 141.0,
+    "raw": "会议从上午九点四十分开始持续一个半小时",
+    "norm": "会议从上午9.40分开始持续1个半小时",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "18",
+   "condition": "synthetic-clean",
+   "category": "number",
+   "ref": "还剩15分钟交卷。",
+   "file": "18.wav",
+   "audio_s": 1.72,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 83.4,
+    "raw": "还剩十五分钟交卷",
+    "norm": "还剩15分钟交卷",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 300.5,
+    "raw": "还剩十五分钟交卷。",
+    "norm": "还剩15分钟交卷",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "18",
+   "condition": "synthetic-degraded",
+   "category": "number",
+   "ref": "还剩15分钟交卷。",
+   "file": "18.wav",
+   "audio_s": 1.72,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 267.1,
+    "raw": "还剩十五分钟交卷。",
+    "norm": "还剩15分钟交卷",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 86.7,
+    "raw": "还剩十五分钟交卷",
+    "norm": "还剩15分钟交卷",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "19",
+   "condition": "synthetic-clean",
+   "category": "mixed",
+   "ref": "请帮我把这段话翻译成English。",
+   "file": "19.wav",
+   "audio_s": 3.44,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 142.4,
+    "raw": "请帮我把这段话翻译成 english",
+    "norm": "请帮我把这段话翻译成english",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 352.2,
+    "raw": "请帮我把这段话翻译成English。",
+    "norm": "请帮我把这段话翻译成english",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "19",
+   "condition": "synthetic-degraded",
+   "category": "mixed",
+   "ref": "请帮我把这段话翻译成English。",
+   "file": "19.wav",
+   "audio_s": 3.44,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 390.5,
+    "raw": "请帮我把这段话翻译成English。",
+    "norm": "请帮我把这段话翻译成english",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 129.7,
+    "raw": "请帮我把这段话翻译成 english",
+    "norm": "请帮我把这段话翻译成english",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "20",
+   "condition": "synthetic-clean",
+   "category": "mixed",
+   "ref": "更新Kotlin到2.4.21版本之后重新构建APK。",
+   "file": "20.wav",
+   "audio_s": 4.68,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 156.3,
+    "raw": "更新 cotton 到二四点二一版本之后重新构建 a p k",
+    "norm": "更新cotton到24.21版本之后重新构建apk",
+    "cer": 0.1538
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 602.2,
+    "raw": "更新coton到24.21版本之后，重新构建APK。",
+    "norm": "更新coton到24.21版本之后重新构建apk",
+    "cer": 0.1538
+   }
+  },
+  {
+   "id": "20",
+   "condition": "synthetic-degraded",
+   "category": "mixed",
+   "ref": "更新Kotlin到2.4.21版本之后重新构建APK。",
+   "file": "20.wav",
+   "audio_s": 4.68,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 728.7,
+    "raw": "更新coton到24.21版本之后，重新构建APK。",
+    "norm": "更新coton到24.21版本之后重新构建apk",
+    "cer": 0.1538
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 153.9,
+    "raw": "更新 cotton 到二四点二一版本之后重新构建 a p k",
+    "norm": "更新cotton到24.21版本之后重新构建apk",
+    "cer": 0.1538
+   }
+  },
+  {
+   "id": "21",
+   "condition": "synthetic-clean",
+   "category": "mixed",
+   "ref": "打开设置页面，点击API地址，填入服务器地址。",
+   "file": "21.wav",
+   "audio_s": 4.44,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 197.5,
+    "raw": "打开设置页面点击 a p i 地址填入服务器地址",
+    "norm": "打开设置页面点击api地址填入服务器地址",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 550.8,
+    "raw": "打开设置页面，点击API地址，填入服务器地址。",
+    "norm": "打开设置页面点击api地址填入服务器地址",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "21",
+   "condition": "synthetic-degraded",
+   "category": "mixed",
+   "ref": "打开设置页面，点击API地址，填入服务器地址。",
+   "file": "21.wav",
+   "audio_s": 4.44,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 373.0,
+    "raw": "打开设置页面，点击API地址，填入服务器地址。",
+    "norm": "打开设置页面点击api地址填入服务器地址",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 152.9,
+    "raw": "打开设置页面点击 a p i 地址填入服务器地址",
+    "norm": "打开设置页面点击api地址填入服务器地址",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "22",
+   "condition": "synthetic-clean",
+   "category": "mixed",
+   "ref": "TTS的首包延迟是2.13秒。",
+   "file": "22.wav",
+   "audio_s": 3.36,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 152.4,
+    "raw": "t t s 的首包延迟是二点一三秒",
+    "norm": "tts的首包延迟是2.13秒",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 366.4,
+    "raw": "TTS的首包延迟是2.13秒。",
+    "norm": "tts的首包延迟是2.13秒",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "22",
+   "condition": "synthetic-degraded",
+   "category": "mixed",
+   "ref": "TTS的首包延迟是2.13秒。",
+   "file": "22.wav",
+   "audio_s": 3.36,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 628.6,
+    "raw": "T P S的首包延迟十二点一三秒。",
+    "norm": "tps的首包延迟12.13秒",
+    "cer": 0.1429
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 129.8,
+    "raw": "p p s 的首包延迟十二点一三秒",
+    "norm": "pps的首包延迟12.13秒",
+    "cer": 0.2143
+   }
+  },
+  {
+   "id": "23",
+   "condition": "synthetic-clean",
+   "category": "mixed",
+   "ref": "这个bug只在iOS上出现，Android没问题。",
+   "file": "23.wav",
+   "audio_s": 4.28,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 189.3,
+    "raw": "这个 bug 只在 i o s 上出现 android的没问题",
+    "norm": "这个bug只在ios上出现android的没问题",
+    "cer": 0.0435
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 440.1,
+    "raw": "这个bug只在iOS上出现，Android没问题。",
+    "norm": "这个bug只在ios上出现android没问题",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "23",
+   "condition": "synthetic-degraded",
+   "category": "mixed",
+   "ref": "这个bug只在iOS上出现，Android没问题。",
+   "file": "23.wav",
+   "audio_s": 4.28,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 315.5,
+    "raw": "这个bug只在iOS上出现，Android没问题。",
+    "norm": "这个bug只在ios上出现android没问题",
+    "cer": 0.0
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 175.6,
+    "raw": "这个 bug 只在 i o s 上出现安roid的没问题",
+    "norm": "这个bug只在ios上出现安roid的没问题",
+    "cer": 0.1739
+   }
+  },
+  {
+   "id": "24",
+   "condition": "synthetic-clean",
+   "category": "mixed",
+   "ref": "我先看一下README，再运行npm install。",
+   "file": "24.wav",
+   "audio_s": 4.2,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 132.6,
+    "raw": "我先看一下 read me 在运行 n p m install",
+    "norm": "我先看1下readme在运行npminstall",
+    "cer": 0.0417
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 351.3,
+    "raw": "我先看一下read me在运行n p m install。",
+    "norm": "我先看1下readme在运行npminstall",
+    "cer": 0.0417
+   }
+  },
+  {
+   "id": "24",
+   "condition": "synthetic-degraded",
+   "category": "mixed",
+   "ref": "我先看一下README，再运行npm install。",
+   "file": "24.wav",
+   "audio_s": 4.2,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 385.1,
+    "raw": "我先看一下redmi在运行n p m install。",
+    "norm": "我先看1下redmi在运行npminstall",
+    "cer": 0.125
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 142.2,
+    "raw": "我先看一下 read me 在运行 n p m install",
+    "norm": "我先看1下readme在运行npminstall",
+    "cer": 0.0417
+   }
+  },
+  {
+   "id": "warmup",
+   "condition": "real",
+   "category": "real",
+   "ref": "预热完成",
+   "file": "funasr_warmup_sample.wav",
+   "audio_s": 1.76,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 90.9,
+    "raw": "预热完成",
+    "norm": "预热完成",
+    "cer": 0.0
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 193.5,
+    "raw": "预热完成。",
+    "norm": "预热完成",
+    "cer": 0.0
+   }
+  },
+  {
+   "id": "sensevoice-zh",
+   "condition": "real",
+   "category": "real",
+   "ref": null,
+   "file": "sensevoice-zh.wav",
+   "audio_s": 5.62,
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 302.7,
+    "raw": "开饭时间早上九点至下午五点。",
+    "norm": "开饭时间早上9点至下午5点",
+    "cer": null
+   },
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 147.0,
+    "raw": "开饭时间早上九点至下午五点",
+    "norm": "开饭时间早上9点至下午5点",
+    "cer": null
+   }
+  },
+  {
+   "id": "m14-65",
+   "condition": "real",
+   "category": "real",
+   "ref": null,
+   "file": "m14-65.wav",
+   "audio_s": 2.69,
+   "sensevoice-cpu": {
+    "model": "sensevoice",
+    "ms": 120.8,
+    "raw": "人工智能学习系统",
+    "norm": "人工智能学习系统",
+    "cer": null
+   },
+   "funasr-nano-gpu": {
+    "model": "fun-asr-nano",
+    "ms": 362.3,
+    "raw": "人工智能学习系统。",
+    "norm": "人工智能学习系统",
+    "cer": null
+   }
+  }
+ ]
+}

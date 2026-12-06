@@ -664,3 +664,59 @@ export interface CatalogResource {
   license_spdx: string;
   attribution_text: string;
 }
+
+/** 错题本（/api/v1/student/mistake-book）：全部考试里答错过的题的实时投影 */
+export type MistakeStatus = "open" | "reviewing" | "mastered";
+export type MistakeStatusFilter = "active" | "all" | MistakeStatus;
+
+export interface MistakeOption {
+  key: string;
+  text: string;
+}
+
+export interface MistakeRecord {
+  paper_id: string;
+  question_id: string;
+  question_type: string;
+  paper_title: string;
+  stem: string;
+  options: MistakeOption[];
+  wrong_answers: string[]; // 历史上答错过的答案（去重）
+  last_wrong_answer: string;
+  expected: string;
+  explanation: string;
+  diagnosis: string;
+  knowledge: string[];
+  exam_id: string; // 最近一次答错所在的考试
+  status: MistakeStatus;
+  wrong_count: number;
+  attempt_count: number;
+  correct_streak: number;
+  first_wrong_at: string;
+  last_wrong_at: string;
+  last_seen_at: string;
+  interval_days: number;
+  next_review_at: string;
+  overdue_ratio: number; // >= 1 已到期
+}
+
+export interface MistakeCounts {
+  open: number;
+  reviewing: number;
+  mastered: number;
+  total: number;
+}
+
+export interface ConceptMistakes extends MistakeCounts {
+  concept_id: string;
+}
+
+export interface MistakeBook {
+  generated_at: string;
+  status: MistakeStatusFilter; // 本次筛选的状态口径
+  knowledge: string | null; // 本次筛选的知识点
+  counts: MistakeCounts; // 全量计数（不受筛选影响）
+  concepts: ConceptMistakes[]; // 全量知识点计数（不受筛选影响）
+  item_count: number; // 筛选后的条数
+  items: MistakeRecord[];
+}

@@ -94,7 +94,15 @@ python tools/ops/production_recovery.py               # enforce（需 pin env �
       `minio-local-image-missing` 并在 up 之前 fail-closed（本工具绝不
       pull/build——人工在获准窗口构建后重试）。栈全健康时跳过 up 即
       不触发预检（健康栈不因本机未构建自建镜像被误伤）。
-   2. **幂等 up**：`docker compose -f infra/docker-compose.yml -p
+   2. **up 前只读绑定地址预检（2026-12-06）**：`docker compose config
+      --format json` 渲染各服务发布端口的宿主绑定地址；通配与回环不查，
+      其余地址逐个做一次 0 端口试绑（即开即关）。只有系统明确拒绝
+      「地址不属于本机」才计失效——输出 `bind-address-unavailable` 并在 up
+      之前 fail-closed（绑定地址失效时 up 会在该服务启动时失败并中断整批
+      启动，已重建的其余容器停在「已创建未启动」）；渲染结果读不出 →
+      `bind-address-check-failed` 同样拒绝。探测没有结论（端口耗尽等）不
+      当作失效；地址值不回显。栈全健康时同样不触发。
+   3. **幂等 up**：`docker compose -f infra/docker-compose.yml -p
       aios-m14-03-production-rehearsal --profile local --env-file <pin>
       up -d --no-build`（绝不 `--build`；dry-run 模式附加 compose 原生
       `--dry-run`；不加 `--no-deps`、不加 `--no-recreate`、不隐藏漂移——
@@ -111,7 +119,8 @@ python tools/ops/production_recovery.py               # enforce（需 pin env �
    - `unmanaged-running` 非 200 → 不触碰（拒绝误杀边界）+ DEGRADED 退出。
 
 退出码：`0` 完成/无需恢复；`1` 可见失败（含 pin 拒绝、自建镜像缺失
-（`minio-local-image-missing`）、健康未达、语音 fail 状态、DEGRADED）；
+（`minio-local-image-missing`）、绑定地址失效（`bind-address-unavailable`）、
+健康未达、语音 fail 状态、DEGRADED）；
 `2` 参数错误。运行日志落 `artifacts/recovery/`
 （gitignored）；Windows 侧子进程恒 `CREATE_NO_WINDOW`。
 
@@ -1614,10 +1623,10 @@ python tools/ops/production_drift_watch.py --execute \
 - **固定画像 + 常量锚点**：compose project
   `aios-m14-03-production-rehearsal`（--profile local + --profile search
   覆盖七服务：postgres/redis/minio/api/web/livekit/searxng）；API/Web
-  镜像锚点为已批准的生产发布镜像（当前 `aios/api:m23-production-v1` =
-  `sha256:a24c24328cac6e398bcaad48b76827ef7b452c5ee6264b46ff3c4b944c3bcc40`、
-  `aios/web:m22-production-v1` =
-  `sha256:7c1e9f4d984255ded16475baa36648569eceb4febb48efbb8906e541bfc8a26b`；
+  镜像锚点为已批准的生产发布镜像（当前 `aios/api:m25-production-v1` =
+  `sha256:e72d3bee2953c84a7dedcd8b7a0b946f5caf37e0b8cfa1cc38e8b53e6a5a2132`、
+  `aios/web:m23-production-v1` =
+  `sha256:86be6da0bedc1498a690197d82d529e5254cf7031b09cece92111aeee04d7785`；
   以 `production_drift_watch.py` 的 `EXPECTED_ANCHORS` 为准）
   烘烤为常量——绝不取自请求/env/文件，不可经 CLI 注入。
 - **只读采集面**：① `docker compose ps --format json`（七服务存在性 +

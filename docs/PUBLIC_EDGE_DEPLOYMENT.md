@@ -856,6 +856,19 @@ docker compose -f infra/docker-compose.yml --profile local up -d --build
 # 验证：https://api.example.com/health 200；Web 首页可登录；跨源 cookie 生效
 ```
 
+**API 镜像必须带源码提交（2026-12-04 补）**：镜像不带 `.git`，`GET /api/v1/version` 的
+`git_commit` 与镜像标签 `org.opencontainers.image.revision` 都来自构建参数 `GIT_SHA`；
+不带就只能是 `not_available`，镜像对应哪个提交只能靠构建时间或逐文件比对去对
+（`docs/evidence/drift-watch-anchors-2026-12/README.md` §5、§6）。
+
+```bash
+# 家机：从主检出构建（先 git status 确认要打包的目录没有未提交改动）
+docker build -f services/api/Dockerfile -t aios/api:<tag> --build-arg GIT_SHA=$(git rev-parse HEAD) .
+# 切换后核对：两处都应等于构建提交
+curl -s http://127.0.0.1:8000/api/v1/version          # "git_commit": "<前 7 位>"
+docker image inspect aios/api:<tag> --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'
+```
+
 **镜像切换后同步 drift-watch 锚点（必须；2026-12-02 补）**：
 `tools/ops/production_drift_watch.py` 每 15 分钟只读校验「生产在跑镜像 ==
 `EXPECTED_ANCHORS` 常量」。锚点是**有意切换后的已批准事实**，不是历史纪念——切换后
@@ -875,6 +888,23 @@ python tools/ops/production_drift_watch.py --execute --confirm "EXECUTE READ-ONL
 ```
 
 `drift=false` 只表示本轮锚点吻合；之后健康检查失败或镜像被替换都会重新点亮 drift。
+
+**整体重建之前先跑恢复预检（必须；2026-12-06 补）**：一次 `up` 会重建配置有变化的容器，而 compose
+在任一服务启动失败时中断整批启动——已重建的容器停在「已创建未启动」。2026-12-06 生产 pin 文件里的
+`AIOS_LIVEKIT_BIND_IP` 还是机器此前所在网络的局域网地址，整体重建时 livekit 绑不上，API / Web 停了
+约 3 分 43 秒（`docs/evidence/drift-watch-anchors-2026-12/README.md` §8）。
+
+```bash
+# 只读。渲染各服务发布端口的宿主绑定地址并逐个试绑；下面两个码不得在场
+python tools/ops/production_restore_preflight.py
+#   bind-address-unavailable:<service>  → 把 pin 文件的 AIOS_LIVEKIT_BIND_IP / AIOS_BIND_IP
+#                                        （及配套的 AIOS_PUBLIC_LIVEKIT_URL）改成本机当前地址
+#                                        或 127.0.0.1 后重跑；不要 up
+#   bind-address-check-failed           → compose 渲染结果读不出端口绑定，人工核对
+```
+
+栈已 healthy 时绑定地址失效只是提示（恢复路径会跳过 `up`）——但下一次重建该服务就会失败，同样要先改。
+`production_recovery.py` 在 `up` 之前做同一项检查（dry-run 与 enforce 同语义）。
 
 fail-closed 提醒：`AIOS_BIND_IP` 非 loopback 时 API 启动强制生产校验；
 CORS 不得放宽为 `*`（preflight 断言精确回显）；cookie 非 Secure/SameSite=None

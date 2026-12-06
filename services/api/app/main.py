@@ -22,6 +22,7 @@ from app.api.routes.learning import router as learning_router
 from app.api.routes.library import router as library_router
 from app.api.routes.me_ai_keys import router as me_ai_keys_router
 from app.api.routes.misconceptions import router as misconceptions_router
+from app.api.routes.mistake_book import router as mistake_book_router
 from app.api.routes.paper_extractor import router as paper_extractor_router
 from app.api.routes.papers import router as papers_router
 from app.api.routes.planner import router as planner_router
@@ -321,6 +322,7 @@ def create_app(
     app.include_router(student_router)
     app.include_router(misconceptions_router)
     app.include_router(review_router)
+    app.include_router(mistake_book_router)
     app.include_router(planner_router)
     app.include_router(selection_router)
     app.include_router(sources_router)

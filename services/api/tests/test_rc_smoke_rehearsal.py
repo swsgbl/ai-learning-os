@@ -91,9 +91,12 @@ RUNNER_PATH = REPO_ROOT / "tools" / "ops" / "rc_smoke_rehearsal.py"
 #: 新增 LATEST_ANDROID_SHA256 / LATEST_HARMONY_SHA256 空默认透传（安装包
 #: 哈希校验；空值 = 未配置语义不透出）；rc-smoke compose api env 键集
 #: 同步零增零删契约保持。
+#: 2026-12 运维显式更新 docker-compose.yml pin（第九次）——livekit 镜像从浮动 tag
+#: latest 改为 digest 引用，七个长驻服务加 json-file 日志轮转（x-logging 锚点）；
+#: api env 键集未动，rc-smoke compose 零增零删契约保持。
 PRODUCTION_FILE_PINS = {
     "infra/docker-compose.yml":
-        "1372833a6cf37071ce1d42c555323783a96bfed6ff0b30dd79d98c65b4a7dc96",
+        "a62e73441f851d91ee4757a3344f33aa8c5ded108735967b97d1d5cec05c30a7",
     "infra/build_release_candidate.sh":
         "3efa02586c8a93a1d4b26f1fc981fd1233a87ae94be797cd3f939e9b464778b2",
     "infra/smoke_docker.sh":
