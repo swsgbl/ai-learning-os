@@ -9,6 +9,7 @@ import com.ailearningos.app.data.VoiceGateway
 import com.ailearningos.app.data.asAppError
 import com.ailearningos.app.data.local.VoiceResumeSlot
 import com.ailearningos.app.data.local.VoiceResumeStore
+import com.ailearningos.app.data.model.ExamSession
 import com.ailearningos.app.data.model.VoiceIntentResult
 import com.ailearningos.app.data.model.VoiceProviders
 import com.ailearningos.app.data.model.VoiceQuestion
@@ -55,12 +56,35 @@ data class VoiceLive(
     val micNotice: String? = null,
     val error: String? = null,
     val ttsError: String? = null,
+    /** 非空 = 考试已超时或已交卷（以服务端考试状态为准）：不能再作答，只能结束陪练看结果 */
+    val examClosed: String? = null,
 ) {
     val isReportReady: Boolean get() = status == "REPORT_READY"
     val questionPosition: Int get() = questionIndex + 1
     val isAnnouncing: Boolean get() = status == "READING_QUESTION" || status == "READING_OPTIONS"
+
+    /** 当前题没有选项（简答等）：陪练只读题，没有可口述或点选的答案 */
+    val needsWrittenAnswer: Boolean get() = question?.options?.isEmpty() == true
+
     val acceptsAnswer: Boolean
-        get() = status == "WAITING_ANSWER" || status == "CLARIFYING" || status == "ANSWER_COMMITTED"
+        get() = examClosed == null && !needsWrittenAnswer && (
+            status == "WAITING_ANSWER" || status == "CLARIFYING" || status == "ANSWER_COMMITTED"
+        )
+}
+
+/** 没有选项的题在读选项阶段播的一句说明（不发起空的合成请求——服务端对空文本直接拒绝） */
+internal const val WRITTEN_ANSWER_ANNOUNCEMENT =
+    "这道题需要自己写答案，语音陪练暂时不能代为作答。可以点「跳过本题」，或者回到学习页用「直接考试」作答。"
+
+/** 需要文字作答的题在作答区显示的说明 */
+internal const val WRITTEN_ANSWER_HINT =
+    "简答题需要输入文字作答，语音陪练只读题。想作答可回到学习页，用「直接考试」输入答案；或点下方「跳过本题」。"
+
+/** 考试已不能作答时的一句话；仍可作答返回 null */
+internal fun examClosedMessage(session: ExamSession): String? = when {
+    session.isActive -> null
+    session.isExpired -> "考试时间已到，不能再作答。已提交的答案会照常判分，可结束陪练查看本次结果。"
+    else -> "这场考试已交卷，不能再作答。可结束陪练查看本次结果。"
 }
 
 data class VoicePickerState(
@@ -250,7 +274,24 @@ class VoiceViewModel(
                 micGranted = currentLive()?.micGranted ?: false,
             ),
         )
+        if (restored) refreshExamClosure() // 续接的会话可能挂在早已超时/交卷的考试上
         maybeAutoAnnounce(clarifiedQuestion = null)
+    }
+
+    /**
+     * 考试是否还能作答以服务端考试状态为准：语音会话状态不随考试超时或交卷改变，
+     * 只看会话状态会把人留在一道已经不能作答的题上。查不到考试状态就不下结论。
+     */
+    private suspend fun refreshExamClosure() {
+        val currentExamId = examId ?: return
+        val examSession = try {
+            exam.exam(currentExamId)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Throwable) {
+            return
+        }
+        updateLive { it.copy(examClosed = examClosedMessage(examSession)) }
     }
 
     /**
@@ -268,6 +309,8 @@ class VoiceViewModel(
                 // 换题后旧答案/澄清不再相关；同题覆盖提交保留旧值等 resume 刷新
                 committedAnswer = if (indexChanged) null else it.committedAnswer,
                 notice = null,
+                // 状态已经推进：上一段播报的失败不再成立（跳过播报后别一直挂着「播报失败」）
+                ttsError = if (previous?.status == session.status) it.ttsError else null,
             )
         }
         if (session.isReportReady) {
@@ -298,6 +341,7 @@ class VoiceViewModel(
                 committedAnswer = resumed.committedAnswer,
             )
         }
+        refreshExamClosure()
         maybeAutoAnnounce(clarifiedQuestion = null)
     }
 
@@ -354,6 +398,7 @@ class VoiceViewModel(
                             error = cause.userMessage,
                         )
                     }
+                    refreshExamClosure() // 「考试已结束，不能再修改答案」这类 409 的原因在考试状态里
                 } catch (_: Throwable) {
                     updateLive { it.copy(error = cause.userMessage) }
                 }
@@ -370,7 +415,7 @@ class VoiceViewModel(
 
     private fun maybeAutoAnnounce(clarifiedQuestion: String?) {
         val live = currentLive() ?: return
-        if (live.paused) return
+        if (live.paused || live.examClosed != null) return // 考试已结束：不再读一道不能作答的题
         if (clarifiedQuestion != null) {
             announce(clarifiedQuestion, expectedStatus = null, completionEvent = null)
             return
@@ -385,9 +430,15 @@ class VoiceViewModel(
             }
             "READING_OPTIONS" -> {
                 announcedKey = key
-                announce(optionsSpeech(question), expectedStatus = "READING_OPTIONS", completionEvent = "options_read")
+                announceOptionsSegment(question)
             }
         }
+    }
+
+    /** 读选项段：有选项照常读；没有选项的题（简答等）改读一句说明，不发空的合成请求（服务端对空文本直接拒绝） */
+    private fun announceOptionsSegment(question: VoiceQuestion) {
+        val speech = optionsSpeech(question).ifEmpty { WRITTEN_ANSWER_ANNOUNCEMENT }
+        announce(speech, expectedStatus = "READING_OPTIONS", completionEvent = "options_read")
     }
 
     private fun announce(text: String, expectedStatus: String?, completionEvent: String?) {
@@ -440,8 +491,7 @@ class VoiceViewModel(
             live.clarifiedQuestion != null -> announce(live.clarifiedQuestion, expectedStatus = null, completionEvent = null)
             live.status == "READING_QUESTION" && question != null ->
                 announce(question.stem, expectedStatus = "READING_QUESTION", completionEvent = "question_read")
-            live.status == "READING_OPTIONS" && question != null ->
-                announce(optionsSpeech(question), expectedStatus = "READING_OPTIONS", completionEvent = "options_read")
+            live.status == "READING_OPTIONS" && question != null -> announceOptionsSegment(question)
         }
     }
 
@@ -475,7 +525,7 @@ class VoiceViewModel(
         val question = live.question ?: return
         when (live.status) {
             "READING_QUESTION" -> announce(question.stem, expectedStatus = "READING_QUESTION", completionEvent = "question_read")
-            "READING_OPTIONS" -> announce(optionsSpeech(question), expectedStatus = "READING_OPTIONS", completionEvent = "options_read")
+            "READING_OPTIONS" -> announceOptionsSegment(question)
         }
     }
 
@@ -518,7 +568,8 @@ class VoiceViewModel(
     fun submitTranscript() {
         val live = currentLive() ?: return
         val transcript = live.inputText.trim()
-        if (transcript.isEmpty() || live.busy) return
+        // 文字/口述只认选项字母：没有选项的题或考试已结束时没有可提交的答案
+        if (transcript.isEmpty() || live.busy || !live.acceptsAnswer) return
         commandJob?.cancel()
         commandJob = viewModelScope.launch {
             updateLive { it.copy(busy = true, error = null) }
