@@ -196,7 +196,7 @@ private fun SessionBody(
             )
         }
         item { StatusCard(live) }
-        if (live.restored) {
+        if (live.restored && live.examClosed == null) { // 考试已结束时不该再说「从当前题继续」
             item {
                 NoticeCard(text = "已按服务端状态恢复，从当前题继续。", onDismiss = viewModel::dismissRestored)
             }
@@ -269,7 +269,8 @@ private fun Header(onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
 
 @Composable
 private fun StatusCard(live: VoiceLive) {
-    val closed = live.examClosed
+    // 结束陪练之后回到正常的「全卷完成 / 生成报告」，不再停留在「考试已结束」
+    val closed = live.examClosed.takeIf { !live.isReportReady }
     SectionCard(title = if (closed != null) "考试已结束" else statusLabel(live.status)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (live.busy || live.transcribing) {
