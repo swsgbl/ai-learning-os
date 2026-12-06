@@ -1,3 +1,13 @@
+## 生产 —— api 镜像切到 `m24-production-v1`：fastapi 0.165 上线，镜像第一次自己报出提交
+
+- **做了什么**：合并 #488（fastapi 0.118 → 0.165）与 #532（镜像带源码提交）后重建并切换生产 api
+  （只改 `AIOS_IMAGE_TAG` 一行，web 未重建），同步 drift-watch 锚点。
+- **升级前对比**：在无网络的一次性容器里导出两版 OpenAPI 文档——操作数 178 → 178、操作定义零变化，
+  194 个 schema 只有三处纯增量（上传体的 `contentMediaType` 标注、`ValidationError` 的 `ctx` / `input`）。
+- **结果**：api 容器 8 秒 healthy，本地与公网端点均 200；`GET /api/v1/version` 首次返回真实提交
+  `f76d24b`，与镜像标签、容器内 198 个文件的逐一比对三处一致；许可证 UNKNOWN 0/20。
+- **证据**：`docs/evidence/drift-watch-anchors-2026-12/README.md` §7。
+
 ## 运维 —— API 镜像带源码提交：`/api/v1/version` 不再是 `not_available`
 
 - **问题**：镜像不带 `.git`，`git_commit` 只能在容器里问 git，结果恒为 `not_available`。镜像对应哪个
