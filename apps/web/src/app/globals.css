@@ -110,3 +110,16 @@
     outline-offset: 2px;
   }
 }
+
+/* 打印 / 存为 PDF（错题本）：答案区是默认折叠的原生 <details>，关闭的内容不进打印页。
+   打印时全部展开——新引擎靠 ::details-content，旧引擎靠覆盖 UA 的「非 summary 子元素
+   不显示」；页面另有 beforeprint 兜底把 <details> 真正打开、afterprint 恢复。 */
+@media print {
+  [data-mistake-list] details::details-content {
+    content-visibility: visible;
+  }
+
+  [data-mistake-list] details:not([open]) > :not(summary) {
+    display: block;
+  }
+}
