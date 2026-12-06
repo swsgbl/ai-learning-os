@@ -18,6 +18,7 @@ from app.domain.review_scheduler import (
     STATUS_RETRY,
     derive_review_queue,
     initial_interval,
+    replay_question,
 )
 from app.main import create_app
 
@@ -155,6 +156,33 @@ def test_wrong_again_resets_interval() -> None:
     assert item.status == STATUS_RETRY
     assert item.interval_days == initial_interval(3)
     assert item.next_review_at == T0 + timedelta(days=3, hours=24)
+
+
+def test_replay_question_matches_the_queue_for_one_question() -> None:
+    """错题本用的单题重放与复习队列同口径：同一题、同一时刻逐字段相同；事件顺序无关。"""
+    history = (
+        _event("q1", "c", False),
+        _event("q1", "c", True, at=T0 + timedelta(days=1)),
+        _event("q1", "c", False, at=T0 + timedelta(days=3)),
+    )
+    (queued,) = _one(*history).items
+    for events in (history, history[::-1]):
+        assert replay_question(events, now=NOW) == queued
+
+
+def test_replay_question_returns_none_when_nothing_to_review() -> None:
+    """从没错 / 只有复核事件 / 没有事件：None（错题本据此判「不进本」）。"""
+    assert replay_question([_event("q1", "c", True)], now=NOW) is None
+    assert replay_question([_event("q1", "c", None)], now=NOW) is None
+    assert replay_question([], now=NOW) is None
+
+
+def test_replay_question_accepts_naive_now_like_the_queue() -> None:
+    """now 不带时区时按 UTC 处理，与 derive_review_queue 一致。"""
+    naive = NOW.replace(tzinfo=None)
+    events = [_event("q1", "c", False)]
+    (queued,) = _one(*events, now=naive).items
+    assert replay_question(events, now=naive) == queued
 
 
 def test_queue_orders_by_overdue_then_retry_first() -> None:

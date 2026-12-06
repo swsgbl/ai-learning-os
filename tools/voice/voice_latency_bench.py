@@ -6,9 +6,10 @@
 - TTS 流式：POST <tts>/audio/speech/stream（逐块 PCM16）——首字节、总时长、字节数；
 - 流式到达节奏（--cadence）：各爆发块的时长/到达间隔、不断续所需的起播提前量——
   播放器抖动缓冲阈值与桥接块长（COSYVOICE_BRIDGE_STREAM_HOP_TOKENS）的客观依据；
-- ASR：POST <asr>/audio/transcriptions（multipart WAV）——延迟、转写文本。
+- ASR：POST <asr>/audio/transcriptions（multipart WAV，显式 model=sensevoice）——延迟、转写文本。
 
-每种文本预热一次后取 N 次中位数。只做只读请求，不改变任何引擎状态。
+每种文本预热一次后取 N 次中位数。只做只读请求，不改变任何引擎状态——ASR 请求因此
+必须显式带 model（见 DEFAULT_ASR_MODEL）。
 
 用法（WSL 内，仓库根）：
   python3 tools/voice/voice_latency_bench.py --json
@@ -29,6 +30,11 @@ from collections.abc import Callable
 DEFAULT_TTS = "http://127.0.0.1:8011/v1"
 DEFAULT_ASR = "http://127.0.0.1:8010/v1"
 DEFAULT_MODEL = "Fun-CosyVoice3-0.5B-2512"
+#: ASR 请求必须显式带的模型 = 生产 funasr-server 启动时预加载的那个（单元的 --model）。
+#: funasr 1.4.15 的 /v1/audio/transcriptions 对不带 model 的请求一律按 fun-asr-nano 处理
+#: （与启动参数无关），并把它惰性加载进已在运行的进程——2026-12-06 本工具因此把生产进程
+#: 从 2.0 GB 撑到 5.6 GB，测出来的「SenseVoice」也是错的模型。
+DEFAULT_ASR_MODEL = "sensevoice"
 #: 三档文本：一道选择题 / 一段题干 / 三道小题（覆盖短、中、长）
 TEXTS: dict[str, str] = {
     "short": "请听题：下列关于 SELECT 语句的说法，哪一项是正确的？",
@@ -61,11 +67,14 @@ def _post_json(url: str, payload: dict[str, object], *, opener: Callable[..., ob
 
 
 def _post_multipart(url: str, wav_bytes: bytes, *, opener: Callable[..., object] | None = None,
-                    timeout: float = 180.0) -> tuple[float, bytes]:
+                    timeout: float = 180.0, fields: dict[str, str] | None = None) -> tuple[float, bytes]:
+    """multipart：先写普通表单字段（fields，如 model），再写 WAV 文件部分。"""
     boundary = "----aios" + uuid.uuid4().hex
-    head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n"
-            "Content-Type: audio/wav\r\n\r\n").encode()
-    request = urllib.request.Request(url, data=head + wav_bytes + f"\r\n--{boundary}--\r\n".encode(),
+    head = "".join(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+                   for name, value in (fields or {}).items())
+    head += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n"
+             "Content-Type: audio/wav\r\n\r\n")
+    request = urllib.request.Request(url, data=head.encode() + wav_bytes + f"\r\n--{boundary}--\r\n".encode(),
                                      headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
     started = time.perf_counter()
     with (opener or urllib.request.urlopen)(request, timeout=timeout) as response:  # type: ignore[operator]
@@ -156,14 +165,17 @@ def tts_stream_cadence(endpoint: str, text: str, model: str, sample_rate: int = 
     return analyse_cadence(arrivals, sample_rate)
 
 
-def asr(endpoint: str, wav_bytes: bytes) -> dict[str, object]:
-    ms, data = _post_multipart(f"{endpoint}/audio/transcriptions", wav_bytes)
-    return {"ms": ms, "text": json.loads(data).get("text", "")}
+def asr(endpoint: str, wav_bytes: bytes, model: str = DEFAULT_ASR_MODEL) -> dict[str, object]:
+    """转写请求：永远显式带 model（不带的话服务端按 fun-asr-nano 处理，见 DEFAULT_ASR_MODEL）。"""
+    ms, data = _post_multipart(f"{endpoint}/audio/transcriptions", wav_bytes, fields={"model": model})
+    return {"ms": ms, "text": json.loads(data).get("text", ""), "model": model}
 
 
 def run(tts: str, asr_endpoint: str | None, *, runs: int, model: str, stream: bool,
-        cadence: bool = False, texts: dict[str, str] | None = None) -> dict[str, object]:
+        cadence: bool = False, texts: dict[str, str] | None = None, asr_model: str = DEFAULT_ASR_MODEL) -> dict[str, object]:
     report: dict[str, object] = {"tts_endpoint": tts, "model": model, "runs": runs, "tts": {}, "asr": {}}
+    if asr_endpoint:
+        report["asr_model"] = asr_model  # 证据归档：ASR 数字对应哪个模型
     texts = texts or TEXTS
     report["texts"] = texts  # 证据归档：数字对应的文本原样入档
     tts_whole(tts, "预热。", model)
@@ -194,13 +206,14 @@ def run(tts: str, asr_endpoint: str | None, *, runs: int, model: str, stream: bo
         if asr_endpoint:
             # 用整段 WAV 作为 ASR 输入（与证据文档同口径）
             _ms, wav_data, _r = _post_json(f"{tts}/audio/speech", {"input": text, "model": model, "response_format": "wav"})
-            asr_rows = [asr(asr_endpoint, wav_data) for _ in range(runs)]
+            asr_rows = [asr(asr_endpoint, wav_data, asr_model) for _ in range(runs)]
             audio_s = wav_seconds(wav_data)
             report["asr"][name] = {  # type: ignore[index]
                 "audio_s": round(audio_s, 2),
                 "ms": round(median([float(r["ms"]) for r in asr_rows])),
                 "rtf": round(median([float(r["ms"]) for r in asr_rows]) / 1000 / audio_s, 2),
                 "text": asr_rows[0]["text"],
+                "model": asr_model,
             }
     return report
 
@@ -209,6 +222,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tts", default=DEFAULT_TTS)
     parser.add_argument("--asr", default=DEFAULT_ASR, help="置空字符串可跳过 ASR")
+    parser.add_argument("--asr-model", default=DEFAULT_ASR_MODEL,
+                        help="ASR 请求显式带的模型（须是服务端已预加载的那个；默认 sensevoice）")
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--runs", type=int, default=4)
     parser.add_argument("--no-stream", action="store_true", help="只测整段 WAV（旧版 bridge 没有 /stream）")
@@ -230,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
         texts[name] = text
     sys.stdout.reconfigure(encoding="utf-8")
     report = run(args.tts, args.asr or None, runs=args.runs, model=args.model, stream=not args.no_stream,
-                 cadence=args.cadence, texts=texts or None)
+                 cadence=args.cadence, texts=texts or None, asr_model=args.asr_model)
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=1))
         return 0
@@ -245,8 +260,10 @@ def main(argv: list[str] | None = None) -> int:
             cadence_note = (f" | bursts {cadence['bursts_s_run1']} s | 不断续所需提前量 max {lead:+.0f} ms"
                             f"（{'无需提前' if lead <= 0 else '不提前会断续'}）")
         print(f"  {name:6s} chars={entry['chars']:3d} audio={entry['audio_s']:5.2f}s | whole {entry['whole_ms']:6.0f} ms (RTF {entry['whole_rtf']:.2f}){stream_note}{cadence_note}")
-    for name, entry in report["asr"].items():  # type: ignore[union-attr]
-        print(f"  ASR {name:6s} audio={entry['audio_s']:5.2f}s | {entry['ms']:6.0f} ms (RTF {entry['rtf']:.2f}) | {entry['text'][:40]!r}")
+    if report["asr"]:
+        print(f"ASR {args.asr}  model={args.asr_model}")
+        for name, entry in report["asr"].items():  # type: ignore[union-attr]
+            print(f"  ASR {name:6s} audio={entry['audio_s']:5.2f}s | {entry['ms']:6.0f} ms (RTF {entry['rtf']:.2f}) | {entry['text'][:40]!r}")
     return 0
 
 

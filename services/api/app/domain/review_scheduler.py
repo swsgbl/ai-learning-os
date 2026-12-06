@@ -62,6 +62,11 @@ def initial_interval(difficulty: int) -> float:
     return INITIAL_INTERVAL_DAYS + DIFFICULTY_BASE_DAYS * (3 - difficulty)
 
 
+def replay_question(events: Iterable[LearningEvent], *, now: datetime) -> ReviewItem | None:
+    """单题历史的调度重放（复习队列与错题本共用同一套 FSRS-lite 口径）；无需复习返回 None。"""
+    return _replay(sorted(events, key=lambda event: event.occurred_at), _utc(now))
+
+
 def derive_review_queue(
     streams: Iterable[LearningEventStream], *, now: datetime
 ) -> ReviewQueue:

@@ -1,0 +1,152 @@
+[
+ {
+  "id": "00",
+  "category": "short",
+  "text": "这道题我不会。",
+  "audio_s": 1.4
+ },
+ {
+  "id": "01",
+  "category": "short",
+  "text": "第三题选什么？",
+  "audio_s": 1.4
+ },
+ {
+  "id": "02",
+  "category": "short",
+  "text": "先复习，再看错因报告。",
+  "audio_s": 2.36
+ },
+ {
+  "id": "03",
+  "category": "short",
+  "text": "帮我讲讲这个知识点。",
+  "audio_s": 2.2
+ },
+ {
+  "id": "04",
+  "category": "short",
+  "text": "再来一遍。",
+  "audio_s": 0.84
+ },
+ {
+  "id": "05",
+  "category": "short",
+  "text": "我读完了。",
+  "audio_s": 1.24
+ },
+ {
+  "id": "06",
+  "category": "sentence",
+  "text": "说出学习目标即可定制专属课程，练完看错因报告。",
+  "audio_s": 5.68
+ },
+ {
+  "id": "07",
+  "category": "sentence",
+  "text": "今天的学习计划是先做二十道错题，再朗读一篇课文。",
+  "audio_s": 5.04
+ },
+ {
+  "id": "08",
+  "category": "sentence",
+  "text": "我想在考试前把函数这一章重新过一遍。",
+  "audio_s": 3.68
+ },
+ {
+  "id": "09",
+  "category": "sentence",
+  "text": "请把这篇课文的第三段读给我听。",
+  "audio_s": 3.12
+ },
+ {
+  "id": "10",
+  "category": "sentence",
+  "text": "老师，这道题的第二步为什么要用换元法？",
+  "audio_s": 3.96
+ },
+ {
+  "id": "11",
+  "category": "sentence",
+  "text": "连接服务器之后，在设置页面注册或登录账号。",
+  "audio_s": 3.92
+ },
+ {
+  "id": "12",
+  "category": "sentence",
+  "text": "练完看错因报告，哪里不会就点开看讲解。",
+  "audio_s": 4.68
+ },
+ {
+  "id": "13",
+  "category": "number",
+  "text": "今天是2026年12月3日，星期四。",
+  "audio_s": 4.92
+ },
+ {
+  "id": "14",
+  "category": "number",
+  "text": "这次考了92.5分，比上次高了6.5分。",
+  "audio_s": 4.72
+ },
+ {
+  "id": "15",
+  "category": "number",
+  "text": "第3章第18页第2题。",
+  "audio_s": 3.64
+ },
+ {
+  "id": "16",
+  "category": "number",
+  "text": "一共错了12道，正确率是百分之八十七点五。",
+  "audio_s": 4.6
+ },
+ {
+  "id": "17",
+  "category": "number",
+  "text": "会议从上午9点40分开始，持续一个半小时。",
+  "audio_s": 4.28
+ },
+ {
+  "id": "18",
+  "category": "number",
+  "text": "还剩15分钟交卷。",
+  "audio_s": 1.72
+ },
+ {
+  "id": "19",
+  "category": "mixed",
+  "text": "请帮我把这段话翻译成English。",
+  "audio_s": 3.44
+ },
+ {
+  "id": "20",
+  "category": "mixed",
+  "text": "更新Kotlin到2.4.21版本之后重新构建APK。",
+  "audio_s": 4.68
+ },
+ {
+  "id": "21",
+  "category": "mixed",
+  "text": "打开设置页面，点击API地址，填入服务器地址。",
+  "audio_s": 4.44
+ },
+ {
+  "id": "22",
+  "category": "mixed",
+  "text": "TTS的首包延迟是2.13秒。",
+  "audio_s": 3.36
+ },
+ {
+  "id": "23",
+  "category": "mixed",
+  "text": "这个bug只在iOS上出现，Android没问题。",
+  "audio_s": 4.28
+ },
+ {
+  "id": "24",
+  "category": "mixed",
+  "text": "我先看一下README，再运行npm install。",
+  "audio_s": 4.2
+ }
+]

@@ -71,6 +71,8 @@ web 镜像 `m22-production-v1` 的公网验证：`https://ndtool.cn/aios` 200；
 - **告警从未接通**：`drift=true` 目前只落盘，没有任何通知路径。
 - **镜像不带来源标签**：api 镜像里 `VERSION` 恒为 `0.1.0`，没有 git sha；锚点与源码提交之间
   只能靠构建时间对齐。建议构建时写入 `GIT_SHA` / 版本号，锚点证据才能直接指向提交。
+  **2026-12-04 已处理（仅 api）**：Dockerfile 加了构建参数 `GIT_SHA`，`/api/v1/version` 与镜像标签
+  `org.opencontainers.image.revision` 都直接报出提交；web 镜像与锚点校验尚未跟进。
 
 ## 6. 第二次同步（2026-12-03）：api 切到 `m23-production-v1`
 
@@ -103,3 +105,122 @@ web 镜像 `m22-production-v1` 的公网验证：`https://ndtool.cn/aios` 200；
   原因只有 `image-tag-mismatch:api`、`image-digest-mismatch:api`——有意切换的形状，七服务健康检查全过。
 - **新锚点（本分支）对同一生产状态只读运行**：`drift-watch-20261203-154240`，drift=**false**，pass=28 fail=0，
   退出码 0。合并后从主检出再跑一次确认（§8 第三步）。
+
+## 7. 第三次同步（2026-12-06）：api 切到 `m24-production-v1`，镜像第一次自己报出提交
+
+合并 #488（fastapi 0.118 → 0.165）与 #532（镜像带源码提交）后重建并切换。web 未重建。
+
+| 服务 | tag | image ID | 构建时间（UTC） | 来源 |
+|---|---|---|---|---|
+| api | `aios/api:m24-production-v1` | `sha256:f3b6e5101718ac1985913a318a0abd0f880e2c4fb04a7245f67046ec660e86af` | 2026-12-03 17:05:43 | main `f76d24be`（镜像标签、`/api/v1/version`、逐文件比对三处一致，见下） |
+| web | `aios/web:m22-production-v1` | `sha256:7c1e9f4d984255ded16475baa36648569eceb4febb48efbb8906e541bfc8a26b` | 2026-12-02 23:15:25 | 不变，见 §3 |
+
+**来源证据三处一致**（§5 第三条从这一版起对 api 成立）：
+
+- 镜像标签 `org.opencontainers.image.revision` = `f76d24bedc8ac460a95e94583ce9fdd08e3a82dd`
+- `GET /api/v1/version` → `"git_commit":"f76d24b"`（此前恒为 `not_available`）
+- 运行中容器 198 个源文件与提交 `f76d24be` 逐一比对，198 / 198 一致
+
+**框架大版本升级的接口对比**（切换前，在 `--network none` 的一次性容器里导出两版 OpenAPI 文档比对）：
+fastapi 0.118.3 → **0.165.1**、Starlette 0.48.0 → 1.10.0。
+
+- 操作数 178 → 178，没有增减，**操作定义零变化**
+- 194 个 schema 只有三处不同，且都是纯增量：两个上传体多了文档标注 `contentMediaType`，框架自带的
+  `ValidationError` 多了两个可选字段 `ctx`、`input`
+- 结论：客户端用到的响应结构没有变化，可以直接切换
+
+**切换与验证**：
+
+- 只改 `AIOS_IMAGE_TAG` 一行（m23 → m24），`up -d --no-build --pull never api`；api 容器 8 秒 healthy，
+  启动日志无错误；其余 6 个容器未受影响。回滚 = 改回 `m23-production-v1`（镜像仍在本机）。
+- 本地 `/health`、`/api/v1/version`、`/api/v1/auth/status`、`/api/v1/meta/latest-app` 均 200；公网
+  `/aios/health`、`/aios/api/v1/version`、`/aios/api/v1/auth/status`、`/aios/login` 均 200。
+- 容器内许可证：声明 20 个、UNKNOWN 0 个；fastapi 0.165.1、pydantic 2.14.4、sqlalchemy 2.1.9、
+  livekit 1.1.21。
+- 切换后立即跑一次（旧锚点）：`drift-watch-20261206-035816`，drift=**true**，pass=26 fail=2，原因只有
+  `image-tag-mismatch:api`、`image-digest-mismatch:api`。
+- 新锚点（本分支）对同一生产状态：`drift-watch-20261206-035855`，drift=**false**，pass=28 fail=0，退出码 0。
+
+**构建上的一个教训**：#532 把 `ARG GIT_SHA` 放在了 Dockerfile 开头，构建参数一变，其后所有层缓存失效——
+这一版从 apt、pip 开始全量重建（约 5 分钟），pip 层还会重新解析没钉死的间接依赖。修正（移到末尾）另行提交。
+
+## 8. 第四次同步（2026-12-06）：api 切到 `m25-production-v1`、web 切到 `m23-production-v1`，第一次整体重建
+
+合并 #533–#537 后，api 与 web 两个镜像一起重建，并第一次用同一份 compose 把 7 个长驻容器全部重建——
+日志轮转（#537）和 LiveKit 的 digest 固定只有重建后才生效。
+
+| 服务 | tag | image ID | 构建时间（UTC） | 来源 |
+|---|---|---|---|---|
+| api | `aios/api:m25-production-v1` | `sha256:e72d3bee2953c84a7dedcd8b7a0b946f5caf37e0b8cfa1cc38e8b53e6a5a2132` | 2026-12-06 11:24:08 | main `e895db7e`（#537 合并提交；镜像标签 `org.opencontainers.image.revision` = `e895db7e5189…`、`/api/v1/version` → `e895db7`、运行中容器的 tag 与 digest 三处一致） |
+| web | `aios/web:m23-production-v1` | `sha256:86be6da0bedc1498a690197d82d529e5254cf7031b09cece92111aeee04d7785` | 2026-12-06 11:25:04 | 同一提交 `e895db7e`；web 镜像没有任何标签（§5 第三条对 web 仍成立），关联依据是干净的独立检出与构建时间 |
+
+- api 相对 `m24`（`f76d24be`）多出的合并：#533（drift-watch 锚点）、#534（api Dockerfile 的构建参数挪到末尾）、
+  #535（语音评测显式指定识别模型）、#536（错题本）、#537（compose）。
+- web 相对 `m22`（`471a1a71`）多出的改动：错题本与壳层修正（#536），以及依赖升级（typescript 7.0.2、
+  eslint 10.16.0、livekit-client 2.25.0、`@radix-ui/react-slot` 1.5.0）——`apps/web` 下 9 个文件。
+- 两个镜像都从一个干净的独立检出构建（主检出当时有另一会话的未提交改动，没有用它）。其后的 main 只多了
+  #538（只改文档），镜像内容不受影响。
+
+**镜像对比**（在 `--network none` 的一次性容器里导出，与切换时点无关，可随时重做）：
+
+- api：OpenAPI 路径 156 → 158，多出的正是 `/api/v1/student/mistake-book` 与 `/export`；schema 194 → 199。
+- web：`/aios/login` 200、`/` 404（basePath 构建）；登录页 HTML 含「错题本」入口。
+
+**切换过程与一次生产中断**（如实记录。时间均为 CST，取自 Docker 的容器创建 / 启动时间戳与当时的计时）：
+
+- 19:25:54 整体 `up -d --no-build --pull never`。livekit 启动失败，报错是无法绑定 `192.168.8.3:7889`。
+  原因：生产 env 的 `AIOS_LIVEKIT_BIND_IP=192.168.8.3` 是这台机器此前所在网络的局域网地址；机器换了网络后
+  这个地址已不在本机（当时是 192.168.42.240 与 192.168.5.3）。旧的 livekit 容器是地址还在时创建的，此后再没
+  重建过，所以问题一直被掩盖——**局域网语音在这次切换之前就已经不可用**（浏览器用的
+  `AIOS_PUBLIC_LIVEKIT_URL` 也指向那个旧地址）。
+- compose 在 livekit 启动失败时中断了整批启动：7 个容器都已重建，但一个都没启动——API、Web、数据库全部
+  不可用。postgres / redis / minio / searxng 的新容器创建于 19:25:54，web 于 19:25:58。
+- 19:29:13 先把不依赖该地址的 6 个服务拉起：postgres / redis / minio / searxng 于 19:29:14 启动，web 于
+  19:29:30，api 随后 healthy（19:29:37）。**API / Web 中断约 3 分 43 秒。**
+- 19:34 把 `AIOS_LIVEKIT_BIND_IP` 与 `AIOS_PUBLIC_LIVEKIT_URL` 改回文档默认的回环地址（改前备份），再整体
+  `up` 一次成功。`AIOS_PUBLIC_LIVEKIT_URL` 也注入 api 容器，所以 api 与 livekit 一起被重建：19:34:46 /
+  19:34:47 启动，其余 5 个容器保持运行。**LiveKit 不可用约 9 分钟。**
+- 为什么改 env，而不是只在这次启动时临时覆盖：`AIOS_PUBLIC_LIVEKIT_URL` 写在生产 pin 文件里，而恢复编排
+  （`production_recovery.py`）同样走 compose 的整体 `up -d`——只要 pin 文件里还是那个旧地址，任何一次整体
+  `up`（包括重启后的恢复）都会在同一处失败并再次中断其余服务。回环地址是唯一不随网络变化的值。
+- **代价**：局域网语音（同一 Wi-Fi 下的手机或浏览器直连 `ws://<局域网地址>:7880`）要等维护者定下用哪个网络，
+  再把这两个键改回实际地址。本机浏览器与本机 App 不受影响。
+
+**切换后的验证**：
+
+- 7 个容器 healthy；`LogConfig` 全部为 `json-file` + `max-file:5 max-size:20m`；livekit 按 digest `e37d68f1…` 运行。
+- 容器内 API 访问 `http://livekit:7880/` 返回 OK。
+- 本机（生产 compose 只发布在回环地址）：API `127.0.0.1:8000` 的 `/health`、`/api/v1/version`、
+  `/api/v1/auth/status` 均 200，错题本两个接口未登录 401；web `127.0.0.1:3011` 的 `/aios/login`、
+  `/aios/mistakes` 均 200，`/` 404（basePath 构建）。
+- 公网：`https://ndtool.cn/aios`、`/aios/health`、`/aios/login`、`/aios/mistakes`、`/aios/api/v1/version`
+  均 200；`/aios/api/v1/version` → `"git_commit":"e895db7"`；错题本两个接口未登录 401。
+- 真实浏览器（Chrome，匿名访问公网地址）：1280 宽顶栏 9 项单行、无横向溢出，「错题本」入口指向
+  `/aios/mistakes`；`/aios/mistakes` 显示「请先登录」；390 宽底栏 sticky、9 项、高 113px，
+  `scroll-padding` 上 57px / 下 113px；控制台只有 4 条预期内的 401（`/api/v1/auth/me`），脚本异常 0 个。
+
+**drift-watch**：
+
+- 切换后立即跑一次（旧锚点）：`drift-watch-20261206-113541`，pass=24 fail=4，原因只有 api 与 web 的
+  `image-tag-mismatch` / `image-digest-mismatch`。
+- 新锚点（本分支）对同一生产状态：`drift-watch-20261206-113757`，drift=**false**，pass=28 fail=0，退出码 0。
+- 合并（#539）后从主检出再跑一次（`docs/PUBLIC_EDGE_DEPLOYMENT.md` §8 第三步）：
+  `drift-watch-20261206-120701`，drift=**false**，pass=28 fail=0，退出码 0。
+- 计划任务（每 15 分钟）自己的报告印证了同一条时间线（报告编号为 UTC）：`drift-watch-20261206-113002`
+  （19:30:02 CST）记到 `compose-service-missing:livekit` 与 `container-not-healthy:livekit`——livekit 尚未
+  恢复，api 与 web 的健康检查没有出现在失败理由里；旧锚点期间（`113541` / `114502` / `120002`）理由只剩
+  api 与 web 的 tag / digest；锚点合并后计划任务自己跑的 `121502` / `123002` / `124502` 均为 drift=**false**。
+
+**回滚**：`m24-production-v1`（api）与 `m22-production-v1`（web）仍在本机；改回 `infra/env.production-recovery`
+的两个 tag 后 `up -d --no-build --pull never api web`。pin 文件的两次改动前各有一份备份
+（`artifacts/ops/m25-production-cutover/20261206-1930/`，gitignored）。
+
+**教训与后续**：
+
+- 整体重建之前，应当先核对每个服务要绑定的宿主地址现在是否还在本机。这次没有做，是中断的直接原因。
+- 恢复编排与预检工具原先都不检查这件事，现已补上：`production_recovery.py` 在 `up` 之前、
+  `production_restore_preflight.py` 在分类时，渲染各服务发布端口的宿主绑定地址并逐个做 0 端口试绑；
+  地址已不在本机 → `bind-address-unavailable`，在动任何容器之前拒绝（CHANGELOG「恢复 —— 发布端口的
+  宿主绑定地址失效时，在动任何容器之前拒绝」）。用合成 env 指向事故地址 `192.168.8.3` 实测，预检
+  报出 `livekit`；指向当前局域网地址则不报。
+- 生产 host 是会换网络的机器。把会变的局域网地址写进生产 pin 文件，本身就是一个漂移源。
