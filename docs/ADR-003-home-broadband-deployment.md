@@ -57,9 +57,10 @@ WslCoreConfig.h`），只跑 systemd 服务的 Ubuntu 实例被判为空闲并�
 - **compose 钉 LiveKit 镜像**：当前运行 `livekit/livekit-server:latest`（digest
   `sha256:e37d68f172556d02aa77968b9fc55ef481468c0315fa38e4fa6c56ce72e3a815`）。镜像引用被
   `tools/ops/production_restore_preflight.py` 等运维工具精确匹配，应走既有的镜像采纳流程
-  （同 M14-13 MinIO），不在本 PR 顺手改。
+  （同 M14-13 MinIO），不在本 PR 顺手改。**已另行落实**：compose 改为 digest 引用，预检锚点与
+  契约测试同步（见 CHANGELOG「compose 固定 LiveKit 镜像摘要」）。
 - **compose 日志轮转 / 资源限额**：当前两者皆无；日志轮转低风险，但 compose 被 12+ 个契约
-  测试钉住，建议单独 PR。
+  测试钉住，建议单独 PR。**日志轮转已另行落实**（七服务 `20m × 5`）；资源限额仍未做。
 - **IPv6 入站**（路由器开启 IPv6 + 放行 LiveKit UDP 段）：技术上可绕开 IPv4 CGNAT，但同样
   落入境内托管与备案义务，且家宽 80/443 入站是否被过滤无一手来源——仅在维护者决定走
   备案路线后评估。

@@ -154,7 +154,7 @@ SECRET_SHAPE_KEYS = ("AIOS_AUTH_SECRET", "AIOS_LIVEKIT_API_SECRET")
 REGISTRY_IMAGE_ANCHORS: tuple[str, ...] = (
     "postgres:17-alpine",
     "redis:7-alpine",
-    "livekit/livekit-server:latest",
+    "livekit/livekit-server@sha256:e37d68f172556d02aa77968b9fc55ef481468c0315fa38e4fa6c56ce72e3a815",
 )
 
 API_HOST_PORT = 8000

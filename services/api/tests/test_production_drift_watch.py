@@ -105,7 +105,7 @@ class FakeRunner:
             "postgres": "postgres:17-alpine",
             "redis": "redis:7-alpine",
             "minio": "aios/minio:RELEASE.2025-10-15T17-29-55Z",
-            "livekit": "livekit/livekit-server:latest",
+            "livekit": "livekit/livekit-server@sha256:e37d68f172556d02aa77968b9fc55ef481468c0315fa38e4fa6c56ce72e3a815",
             "searxng": "docker.io/searxng/searxng@sha256:6869f20676fd",
         }
         self.container_facts = container_facts if container_facts is not None else {
