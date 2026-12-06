@@ -11,7 +11,7 @@ os.replace 原子写 + 写后重读校验）。
 
 | CLI 参数 | 分类 | 消费的子工具报告 |
 | --- | --- | --- |
-| ``--restore-preflight`` | machine-report | ``tools/ops/production_restore_preflight.py``（schema ``aios-production-restore-preflight/2``） |
+| ``--restore-preflight`` | machine-report | ``tools/ops/production_restore_preflight.py``（schema ``aios-production-restore-preflight/3``） |
 | ``--edge-preflight`` | machine-report | ``tools/ops/public_edge_preflight.py``（schema ``aios-public-edge-preflight/1``） |
 | ``--device-smoke`` | machine-report | ``tools/android_release/public_device_smoke.py``（schema_version 1，report.json） |
 | ``--cloudflare-preflight`` | machine-report（可选） | ``tools/ops/cloudflare_ingress_preflight.py``（schema ``aios-cloudflare-ingress-preflight/1``；消费其**已脱敏报告**，绝不读凭据） |
@@ -105,7 +105,7 @@ CF_KEY = "cloudflare_preflight"
 EVIDENCE_KEY = "release_evidence"
 ATTEST_KEY = "attestation"
 
-RESTORE_SCHEMA = "aios-production-restore-preflight/2"
+RESTORE_SCHEMA = "aios-production-restore-preflight/3"
 RESTORE_TOOL = "production_restore_preflight"
 EDGE_SCHEMA = "aios-public-edge-preflight/1"
 EDGE_TOOL = "public_edge_preflight"

@@ -94,7 +94,15 @@ python tools/ops/production_recovery.py               # enforce（需 pin env �
       `minio-local-image-missing` 并在 up 之前 fail-closed（本工具绝不
       pull/build——人工在获准窗口构建后重试）。栈全健康时跳过 up 即
       不触发预检（健康栈不因本机未构建自建镜像被误伤）。
-   2. **幂等 up**：`docker compose -f infra/docker-compose.yml -p
+   2. **up 前只读绑定地址预检（2026-12-06）**：`docker compose config
+      --format json` 渲染各服务发布端口的宿主绑定地址；通配与回环不查，
+      其余地址逐个做一次 0 端口试绑（即开即关）。只有系统明确拒绝
+      「地址不属于本机」才计失效——输出 `bind-address-unavailable` 并在 up
+      之前 fail-closed（绑定地址失效时 up 会在该服务启动时失败并中断整批
+      启动，已重建的其余容器停在「已创建未启动」）；渲染结果读不出 →
+      `bind-address-check-failed` 同样拒绝。探测没有结论（端口耗尽等）不
+      当作失效；地址值不回显。栈全健康时同样不触发。
+   3. **幂等 up**：`docker compose -f infra/docker-compose.yml -p
       aios-m14-03-production-rehearsal --profile local --env-file <pin>
       up -d --no-build`（绝不 `--build`；dry-run 模式附加 compose 原生
       `--dry-run`；不加 `--no-deps`、不加 `--no-recreate`、不隐藏漂移——
@@ -111,7 +119,8 @@ python tools/ops/production_recovery.py               # enforce（需 pin env �
    - `unmanaged-running` 非 200 → 不触碰（拒绝误杀边界）+ DEGRADED 退出。
 
 退出码：`0` 完成/无需恢复；`1` 可见失败（含 pin 拒绝、自建镜像缺失
-（`minio-local-image-missing`）、健康未达、语音 fail 状态、DEGRADED）；
+（`minio-local-image-missing`）、绑定地址失效（`bind-address-unavailable`）、
+健康未达、语音 fail 状态、DEGRADED）；
 `2` 参数错误。运行日志落 `artifacts/recovery/`
 （gitignored）；Windows 侧子进程恒 `CREATE_NO_WINDOW`。
 

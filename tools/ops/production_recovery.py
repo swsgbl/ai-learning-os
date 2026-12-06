@@ -24,6 +24,15 @@ Docker/WSL/8010/8011）：
   （本工具绝不 pull/build——缺镜像 = 人工在获准窗口构建后重试；探测
   失败同样按缺失处理，fail-closed）。栈全健康时跳过 up 即不触发预检
   （健康栈不因「本机未构建自建镜像」被误伤）。
+- up 前只读绑定地址预检（2026-12-06 生产中断的教训）：``docker compose
+  config --format json`` 渲染结果里各服务发布端口的宿主绑定地址（host_ip），
+  通配与回环不查，其余地址逐个做一次 0 端口试绑（即开即关）。系统明确
+  拒绝「地址不属于本机」（WSAEADDRNOTAVAIL / EADDRNOTAVAIL）才计失效——
+  探测没有结论（端口耗尽等）不当作失效。失效且栈非全健康 → 输出
+  ``bind-address-unavailable`` 并在 up 之前 fail-closed：绑定地址失效时 up
+  会在该服务启动时失败并中断整批启动，已重建的其余容器停在「已创建未
+  启动」。渲染结果读不出端口绑定 → ``bind-address-check-failed`` 同样拒绝
+  （查询不出不等于可用）。地址值不回显。
 - pin check（fail-closed）：``infra/env.production-recovery``（gitignored，
   模板 infra/env.production-recovery.example）缺失、必需键缺失、含模板占位
   值、在线容器事实缺失、或值与在线容器不一致（仅报键名）→ enforce 在 up
@@ -45,7 +54,8 @@ Docker/WSL/8010/8011）：
 
 退出码：0 恢复完成/无需恢复且全部核查通过；1 可见失败（引擎等待超时/
 compose 失败/健康未达/语音 fail 状态/pin 拒绝/自建镜像缺失
-（minio-local-image-missing）/DEGRADED）；2 参数错误。
+（minio-local-image-missing）/绑定地址失效（bind-address-unavailable）/
+DEGRADED）；2 参数错误。
 
 用法（仓库根）：
   python tools/ops/production_recovery.py --dry-run   # 只读体检 + 决策预告
@@ -54,12 +64,15 @@ compose 失败/健康未达/语音 fail 状态/pin 拒绝/自建镜像缺失
 from __future__ import annotations
 
 import argparse
+import errno
 import importlib.util
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -95,6 +108,23 @@ LOCAL_BUILD_IMAGE_REFS: tuple[str, ...] = (
 
 #: 自建镜像缺失的固定失败词汇（日志可见；镜像引用本身可回显——repo 锚点）
 LOCAL_IMAGE_MISSING = "minio-local-image-missing"
+
+#: up 前只读绑定地址预检的固定失败词汇（日志可见）。2026-12-06：生产 pin 文件
+#: 里的 LiveKit 绑定地址是机器此前所在网络的局域网地址，整体 up 时 livekit
+#: 启动失败、compose 中断整批启动，已重建的其余容器停在「已创建未启动」——
+#: API/Web 停了约 3 分 43 秒（docs/evidence/drift-watch-anchors-2026-12/
+#: README.md §8）。
+BIND_ADDRESS_UNAVAILABLE = "bind-address-unavailable"
+BIND_ADDRESS_CHECK_FAILED = "bind-address-check-failed"
+
+#: 「地址不属于本机」的系统错误码（Windows WSAEADDRNOTAVAIL 10049 / POSIX
+#: EADDRNOTAVAIL）。其余 OSError（端口耗尽、主机名解析失败等）= 探测没有
+#: 结论，不得当作地址失效——误拦恢复比漏拦更伤可用性。
+_ADDRESS_NOT_AVAILABLE_ERRNOS = frozenset(
+    code
+    for code in (getattr(errno, "EADDRNOTAVAIL", None), getattr(errno, "WSAEADDRNOTAVAIL", None))
+    if code is not None
+)
 
 #: pin 必需键（env 文件与在线容器比对；输出仅键名，值绝不落日志）。
 #: M14-09：AIOS_WEB_IMAGE_TAG 独立成键——web 镜像 tag 不再与 api 共用
@@ -603,6 +633,86 @@ def check_local_build_images(runner: Runner, log: RunLog) -> tuple[str, ...]:
     return tuple(missing)
 
 
+def _bind_exempt(host: str) -> bool:
+    """通配（空串/0.0.0.0/::）与回环地址不随网络变化，无需探测。"""
+    return (not host or host in ("*", "0.0.0.0", "::", "localhost")
+            or host.startswith("127.") or host == "::1")
+
+
+def rendered_port_hosts(config_json: str) -> dict[str, set[str]] | None:
+    """``compose config --format json`` 渲染结果 → {服务: 需核对的宿主绑定地址}。
+
+    只读 ``services.<服务>.ports[].host_ip``：通配与回环地址不进入结果，没有
+    具体绑定地址的服务不出现。渲染结果不是合法 JSON 或结构不符 → None
+    （调用方按「查询不出不等于可用」处理）。渲染结果含 env 插值后的全部配置
+    （含 secret）——本函数只取端口字段，调用方绝不回显原文。
+    """
+    try:
+        services = json.loads(config_json)["services"]
+        ports = {
+            str(name): {str(port.get("host_ip") or "") for port in service.get("ports") or []}
+            for name, service in services.items()
+        }
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    return {
+        name: {host for host in hosts if not _bind_exempt(host)}
+        for name, hosts in sorted(ports.items())
+        if any(not _bind_exempt(host) for host in hosts)
+    }
+
+
+def host_can_bind(host: str) -> bool | None:
+    """宿主绑定地址能否在本机绑定——与 compose 发布端口同一判定的只读探测：
+    对该地址做一次 0 端口绑定，即开即关。True = 可绑定；False = 系统明确拒绝
+    「地址不属于本机」；None = 探测没有结论（端口耗尽、主机名解析失败等），
+    不等于地址失效。
+    """
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
+            probe.bind((host, 0))
+    except OSError as cause:
+        return False if cause.errno in _ADDRESS_NOT_AVAILABLE_ERRNOS else None
+    except (ValueError, OverflowError):
+        return None
+    return True
+
+
+def check_bind_addresses(runner: Runner, log: RunLog, compose_file: Path, project: str,
+                         profile: str, env_file: Path,
+                         can_bind: Callable[[str], bool | None]) -> str:
+    """up 前只读绑定地址预检：渲染端口绑定 + 逐地址 0 端口试绑。
+
+    返回 "" / ``BIND_ADDRESS_UNAVAILABLE`` / ``BIND_ADDRESS_CHECK_FAILED``；
+    调用方据此在 up 之前 fail-closed。地址值不回显（非回环绑定地址是部署
+    事实，与 pin 值同口径）。栈全健康时不调用（跳过 up 即无需预检）。
+    """
+    argv = _compose_base(compose_file, project, profile, env_file) + ["config", "--format", "json"]
+    result = runner.run(argv, timeout=120.0)
+    port_hosts = rendered_port_hosts(result.stdout) if result.returncode == 0 else None
+    if port_hosts is None:
+        log.say(f"bind address 预检: {BIND_ADDRESS_CHECK_FAILED}——渲染后的端口绑定读不出来"
+                "（查询不出不等于可用；渲染原文不回显）")
+        return BIND_ADDRESS_CHECK_FAILED
+    unavailable = [
+        service for service, hosts in port_hosts.items()
+        if any(can_bind(host) is False for host in sorted(hosts))
+    ]
+    for service in unavailable:
+        log.say(f"bind address 预检: {service} 的宿主绑定地址不在本机（地址值不回显；核对 pin"
+                " 文件 AIOS_LIVEKIT_BIND_IP / AIOS_BIND_IP 是否为本机当前地址）")
+    if unavailable:
+        log.say(f"bind address 预检: {BIND_ADDRESS_UNAVAILABLE}——up 会在该服务启动时失败"
+                "并中断整批启动，将在之前拒绝")
+        return BIND_ADDRESS_UNAVAILABLE
+    checked = sum(len(hosts) for hosts in port_hosts.values())
+    log.say("bind address 预检: OK（" + (
+        f"具体绑定地址 {checked} 项均可在本机绑定）" if checked
+        else "发布端口全部绑定回环/通配，无需探测）"))
+    return ""
+
+
 def compose_up(runner: Runner, log: RunLog, compose_file: Path, project: str, profile: str,
                env_file: Path, *, dry_run: bool) -> bool:
     argv = _compose_base(compose_file, project, profile, env_file) + ["up", "-d", "--no-build"]
@@ -669,7 +779,8 @@ def run_recovery(*, runner: Runner, voice: VoiceGateway, log: RunLog, dry_run: b
                  project: str = DEFAULT_PROJECT, profile: str = DEFAULT_PROFILE,
                  env_file: Path = DEFAULT_ENV_FILE, compose_file: Path = COMPOSE_FILE,
                  engine_wait_seconds: int = DEFAULT_ENGINE_WAIT_SECONDS,
-                 health_wait_seconds: int = DEFAULT_HEALTH_WAIT_SECONDS) -> int:
+                 health_wait_seconds: int = DEFAULT_HEALTH_WAIT_SECONDS,
+                 can_bind: Callable[[str], bool | None] = host_can_bind) -> int:
     """恢复编排主流程。返回进程退出码；每步失败均可见（log 行）。"""
     mode = "DRY-RUN（全程只读）" if dry_run else "ENFORCE"
     log.say(f"=== 生产恢复编排 {mode}: project={project} profile={profile} env={env_file.name} ===")
@@ -699,7 +810,7 @@ def run_recovery(*, runner: Runner, voice: VoiceGateway, log: RunLog, dry_run: b
             return EXIT_ERROR
     else:
         # M14-39：up 前只读健康快照——全健康跳过 up（dry-run 与 enforce 同
-        # 语义）；非全健康保留原唯一 up 语义，且 up 之前先做只读镜像预检。
+        # 语义）；非全健康保留原唯一 up 语义，且 up 之前先做只读镜像与绑定地址预检。
         health = snapshot_health(runner, compose_file, project, profile)
         missing, unhealthy = stack_health_gaps(health, set(EXPECTED_STACK_SERVICES))
         gaps = (missing, unhealthy)
@@ -716,6 +827,15 @@ def run_recovery(*, runner: Runner, voice: VoiceGateway, log: RunLog, dry_run: b
                 failures.append(f"{LOCAL_IMAGE_MISSING}（dry-run 退出码镜像 enforce 拒绝）")
             else:
                 log.say(f"enforce: {LOCAL_IMAGE_MISSING}——拒绝执行 up（fail-closed，零容器改动；绝不 pull/build）")
+                return EXIT_ERROR
+        elif bind_failure := check_bind_addresses(runner, log, compose_file, project, profile,
+                                                  env_file, can_bind):
+            if dry_run:
+                log.say("dry-run: enforce 将在 up 之前拒绝（发布端口的宿主绑定地址失效或读不出）"
+                        "——跳过 compose up 计划步骤")
+                failures.append(f"{bind_failure}（dry-run 退出码镜像 enforce 拒绝）")
+            else:
+                log.say(f"enforce: {bind_failure}——拒绝执行 up（fail-closed，零容器改动）")
                 return EXIT_ERROR
         else:
             if not compose_up(runner, log, compose_file, project, profile, env_file, dry_run=dry_run):

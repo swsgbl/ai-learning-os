@@ -204,7 +204,8 @@ fastapi 0.118.3 → **0.165.1**、Starlette 0.48.0 → 1.10.0。
 - 切换后立即跑一次（旧锚点）：`drift-watch-20261206-113541`，pass=24 fail=4，原因只有 api 与 web 的
   `image-tag-mismatch` / `image-digest-mismatch`。
 - 新锚点（本分支）对同一生产状态：`drift-watch-20261206-113757`，drift=**false**，pass=28 fail=0，退出码 0。
-  合并后从主检出再跑一次确认（`docs/PUBLIC_EDGE_DEPLOYMENT.md` §8 第三步）。
+- 合并（#539）后从主检出再跑一次（`docs/PUBLIC_EDGE_DEPLOYMENT.md` §8 第三步）：
+  `drift-watch-20261206-120701`，drift=**false**，pass=28 fail=0，退出码 0。
 
 **回滚**：`m24-production-v1`（api）与 `m22-production-v1`（web）仍在本机；改回 `infra/env.production-recovery`
 的两个 tag 后 `up -d --no-build --pull never api web`。pin 文件的两次改动前各有一份备份
@@ -213,6 +214,9 @@ fastapi 0.118.3 → **0.165.1**、Starlette 0.48.0 → 1.10.0。
 **教训与后续**：
 
 - 整体重建之前，应当先核对每个服务要绑定的宿主地址现在是否还在本机。这次没有做，是中断的直接原因。
-- 恢复编排与预检工具目前都不检查这件事。后续：给 `production_restore_preflight.py` 加一项
-  「非回环的绑定地址必须在本机网卡上」。
+- 恢复编排与预检工具原先都不检查这件事，现已补上：`production_recovery.py` 在 `up` 之前、
+  `production_restore_preflight.py` 在分类时，渲染各服务发布端口的宿主绑定地址并逐个做 0 端口试绑；
+  地址已不在本机 → `bind-address-unavailable`，在动任何容器之前拒绝（CHANGELOG「恢复 —— 发布端口的
+  宿主绑定地址失效时，在动任何容器之前拒绝」）。用合成 env 指向事故地址 `192.168.8.3` 实测，预检
+  报出 `livekit`；指向当前局域网地址则不报。
 - 生产 host 是会换网络的机器。把会变的局域网地址写进生产 pin 文件，本身就是一个漂移源。
