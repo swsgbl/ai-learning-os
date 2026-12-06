@@ -6,6 +6,12 @@ local-funasr / local-cosyvoice 引擎真实可用——走主 API 同款 adapter
 （app.voice.providers 的 LocalFunAsrAsrProvider / LocalCosyVoiceTtsProvider），
 不做任何 mock，绝不虚构「通过」。
 
+查的是「读出来的是不是这句话」，不只是「接口通、有字节」（2026-12-07 补——此前流式
+朗读在真机上一直是沙沙的噪音，而这支冒烟只查整段 WAV 的 RIFF 头和非空，所以没拦住）：
+- TTS 整段（/audio/speech，WAV）与 TTS 流式（/audio/speech/stream，PCM16，App 与网页
+  实际走的那条）：每块长度为偶数、字节流像语音（样本不乱跳，见 app/voice/audio_checks.py）；
+- 「合成 → ASR 听写 → 与输入文本比对」：听写里找不到输入文本即 FAIL。
+
 输入（全部经环境变量，均可选覆盖）：
 - ASR_LOCAL_ENDPOINT   默认 http://127.0.0.1:8010/v1（bootstrap_funasr_wsl.sh）
 - TTS_LOCAL_ENDPOINT   默认 http://127.0.0.1:8011/v1（bootstrap_cosyvoice_wsl.sh）
@@ -16,6 +22,8 @@ local-funasr / local-cosyvoice 引擎真实可用——走主 API 同款 adapter
                        中文短句），已存在则复用（离线时请显式指定路径）
 - ASR_SMOKE_EXPECTED_TEXT  设置时要求其 casefold 出现在 casefold 转写中
 - VOICE_SMOKE_TEXT     TTS 合成文本（默认一句中文）
+- VOICE_SMOKE_EXPECTED_TEXT  听写比对用的期望文本；缺省用合成文本本身（听写对英文、
+                       数字、标点有出入时，把它设成句子里稳定的一段）
 
 输出：每步 latency_ms / bytes / RIFF/WAV / 文本结果与 PASS/FAIL；任一 FAIL
 则 exit 1。输出不包含任何 key；endpoint 为本机 loopback，可打印。
@@ -28,9 +36,12 @@ M14-106——Windows 注册表/环境系统代理不得劫持 127.0.0.1 探测�
 from __future__ import annotations
 
 import asyncio
+import io
 import os
 import sys
+import time
 import urllib.request
+import wave
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -52,6 +63,7 @@ def _locate_api_package_root() -> Path:
 
 sys.path.insert(0, str(_locate_api_package_root()))
 
+from app.voice.audio_checks import transcript_matches, waveform_verdict, wrap_pcm16_wav
 from app.voice.providers import (
     LocalCosyVoiceTtsProvider,
     LocalFunAsrAsrProvider,
@@ -121,10 +133,22 @@ def _probe_health(endpoint: str, label: str) -> bool:
     return response.status_code == 200
 
 
-def probe_asr(audio: bytes) -> bool:
+def _asr_settings() -> tuple[str, str, str]:
     endpoint = os.environ.get("ASR_LOCAL_ENDPOINT", "http://127.0.0.1:8010/v1").strip()
     model = os.environ.get("ASR_LOCAL_MODEL", "sensevoice").strip() or "sensevoice"
-    api_key = os.environ.get("ASR_LOCAL_API_KEY", "").strip()
+    return endpoint, model, os.environ.get("ASR_LOCAL_API_KEY", "").strip()
+
+
+def _tts_settings() -> tuple[str, str, str, str]:
+    endpoint = os.environ.get("TTS_LOCAL_ENDPOINT", "http://127.0.0.1:8011/v1").strip()
+    model = os.environ.get("TTS_LOCAL_MODEL", "Fun-CosyVoice3-0.5B-2512").strip() or "Fun-CosyVoice3-0.5B-2512"
+    api_key = os.environ.get("TTS_LOCAL_API_KEY", "").strip()
+    text = os.environ.get("VOICE_SMOKE_TEXT", "").strip() or DEFAULT_SMOKE_TEXT
+    return endpoint, model, api_key, text
+
+
+def probe_asr(audio: bytes) -> bool:
+    endpoint, model, api_key = _asr_settings()
     if not _probe_health(endpoint, "asr"):
         return False
     provider = LocalFunAsrAsrProvider(endpoint, api_key, model)
@@ -147,11 +171,31 @@ def probe_asr(audio: bytes) -> bool:
     return True
 
 
-def probe_tts() -> bool:
-    endpoint = os.environ.get("TTS_LOCAL_ENDPOINT", "http://127.0.0.1:8011/v1").strip()
-    model = os.environ.get("TTS_LOCAL_MODEL", "Fun-CosyVoice3-0.5B-2512").strip() or "Fun-CosyVoice3-0.5B-2512"
-    api_key = os.environ.get("TTS_LOCAL_API_KEY", "").strip()
-    text = os.environ.get("VOICE_SMOKE_TEXT", "").strip() or DEFAULT_SMOKE_TEXT
+def _roundtrip(label: str, wav: bytes, expected: str, asr: LocalFunAsrAsrProvider) -> bool:
+    """合成 → 听写 → 比对：听写里找不到输入文本，就不能说「读出来的是这句话」。"""
+    try:
+        result = asyncio.run(asr.transcribe(wav))
+    except ProviderUnavailable as cause:
+        _fail(f"{label} 听写失败，无法证明读出来的是话: {cause}")
+        return False
+    _say(f"{label} 听写: {result.text!r}")
+    if not transcript_matches(expected, result.text):
+        _fail(f"{label} 听写与输入文本对不上（期望包含 {expected!r}）——读出来的多半不是这句话")
+        return False
+    return True
+
+
+def _check_speech_like(label: str, pcm: bytes) -> bool:
+    speech_like, why = waveform_verdict(pcm)
+    _say(f"{label} {why}")
+    if not speech_like:
+        _fail(f"{label} {why}")
+    return speech_like
+
+
+def probe_tts(asr: LocalFunAsrAsrProvider | None) -> bool:
+    endpoint, model, api_key, text = _tts_settings()
+    expected = os.environ.get("VOICE_SMOKE_EXPECTED_TEXT", "").strip() or text
     if not _probe_health(endpoint, "tts"):
         return False
     provider = LocalCosyVoiceTtsProvider(endpoint, api_key, model)
@@ -169,7 +213,55 @@ def probe_tts() -> bool:
     if not is_riff:
         _fail("TTS 响应不带 RIFF/WAV 头（请求了 response_format=wav）")
         return False
-    return True
+    with wave.open(io.BytesIO(result.audio)) as reader:
+        pcm = reader.readframes(reader.getnframes())
+    if not _check_speech_like("tts", pcm):
+        return False
+    if asr is None:
+        _say("tts 听写比对跳过：ASR 探针未通过")
+        return True
+    return _roundtrip("tts", result.audio, expected, asr)
+
+
+def probe_tts_stream(asr: LocalFunAsrAsrProvider | None) -> bool:
+    """流式合成（App 与网页实际走的那条）：PCM16 分块 → 字节流像语音 → 听写比对。"""
+    endpoint, model, api_key, text = _tts_settings()
+    expected = os.environ.get("VOICE_SMOKE_EXPECTED_TEXT", "").strip() or text
+    if not _probe_health(endpoint, "tts"):
+        return False
+    provider = LocalCosyVoiceTtsProvider(endpoint, api_key, model)
+
+    async def collect() -> tuple[list[bytes], int]:
+        chunks: list[bytes] = []
+        first_ms = -1
+        started = time.perf_counter()
+        async for chunk in provider.synthesize_stream(text):
+            if first_ms < 0:
+                first_ms = int((time.perf_counter() - started) * 1000)
+            chunks.append(chunk)
+        return chunks, first_ms
+
+    try:
+        chunks, first_ms = asyncio.run(collect())
+    except ProviderUnavailable as cause:
+        _fail(f"本地 TTS 流式不可用: {cause}")
+        return False
+    pcm = b"".join(chunks)
+    rate = provider.stream_sample_rate
+    _say(f"tts_stream first_chunk_ms={first_ms} chunks={len(chunks)} pcm_bytes={len(pcm)} "
+         f"sample_rate={rate} seconds={len(pcm) / 2 / rate:.2f}")
+    if not chunks:
+        _fail("TTS 流式响应为空")
+        return False
+    if any(len(chunk) % 2 for chunk in chunks):
+        _fail("TTS 流式出现了奇数长度的块（不是完整的 16 位样本）")
+        return False
+    if not _check_speech_like("tts_stream", pcm):
+        return False
+    if asr is None:
+        _say("tts_stream 听写比对跳过：ASR 探针未通过")
+        return True
+    return _roundtrip("tts_stream", wrap_pcm16_wav(pcm, rate), expected, asr)
 
 
 def main() -> int:
@@ -178,7 +270,7 @@ def main() -> int:
             sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
         except (AttributeError, ValueError):  # pragma: no cover —— 非 Windows 控制台
             pass
-    ok_asr = ok_tts = False
+    ok_asr = ok_tts = ok_stream = False
     sample = _prepare_sample_audio()
     if sample is None:
         _fail("ASR 样例不可用（ASR 探针无法执行）")
@@ -189,9 +281,15 @@ def main() -> int:
         else:
             _say(f"asr 样例: {sample.name} ({len(audio)} bytes)")
             ok_asr = probe_asr(audio)
-    ok_tts = probe_tts()
-    _say(f"asr={'PASS' if ok_asr else 'FAIL'} tts={'PASS' if ok_tts else 'FAIL'}")
-    if not (ok_asr and ok_tts):
+    asr = None
+    if ok_asr:
+        endpoint, model, api_key = _asr_settings()
+        asr = LocalFunAsrAsrProvider(endpoint, api_key, model)
+    ok_tts = probe_tts(asr)
+    ok_stream = probe_tts_stream(asr)
+    _say(f"asr={'PASS' if ok_asr else 'FAIL'} tts={'PASS' if ok_tts else 'FAIL'} "
+         f"tts_stream={'PASS' if ok_stream else 'FAIL'}")
+    if not (ok_asr and ok_tts and ok_stream):
         _fail("本地语音引擎冒烟未全部通过（见上方 FAIL 明细）")
         return 1
     print(f"{TAG} ALL LOCAL VOICE SMOKE CHECKS PASSED")

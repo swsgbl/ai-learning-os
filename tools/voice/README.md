@@ -110,7 +110,7 @@ wsl --cd . bash -c "bash tools/voice/bootstrap_cosyvoice_wsl.sh"
 # 3) 等待就绪（另开终端；/health 200 = ready，加载中 503）
 wsl -e bash -c "curl -s http://127.0.0.1:8010/health && echo && curl -s http://127.0.0.1:8011/health && echo"
 
-# 4) 冒烟（Windows 侧，仓库 venv 的 python；探测 ASR+TTS，输出 latency/bytes/RIFF/文本与 PASS/FAIL）
+# 4) 冒烟（Windows 侧，仓库 venv 的 python；探测 ASR + TTS 整段 + TTS 流式，含「合成→听写」比对）
 python tools/voice/smoke_local_voice.py
 ```
 
@@ -337,14 +337,21 @@ powershell -ExecutionPolicy Bypass -File tools\voice\run_api_tests.ps1
 
 - ASR：`/health` → 转写非空（设 `ASR_SMOKE_EXPECTED_TEXT` 时 casefold 包含）
   → 输出 latency/置信度/文本结果；
-- TTS：`/health` → 响应非空且 RIFF/WAV（请求 `response_format=wav`）→
-  输出 latency/bytes。
+- TTS 整段：`/health` → 响应非空且 RIFF/WAV（请求 `response_format=wav`）→
+  字节流像语音 → 听写里能找到输入文本；
+- TTS 流式（App 与网页实际走的通道）：每块偶数长度（完整的 16 位样本）→
+  字节流像语音 → 听写里能找到输入文本。
+
+「合成 → ASR 听写 → 与输入文本比对」查的是读出来的是不是这句话，不只是接口通、有字节。
+2026-12-07 之前流式朗读在真机上一直是沙沙的噪音，这支冒烟没拦住——它当时只查整段 WAV 的
+RIFF 头和非空。「像语音」的判据是相邻样本不乱跳（`app/voice/audio_checks.py`）。
 
 默认下载官方中文样例（FunAudioLLM/CosyVoice 仓库 `asset/zero_shot_prompt.wav`）
 到 `artifacts/voice/smoke/`；离线时用 `ASR_SMOKE_AUDIO=<本地 wav 路径>` 指定。
 任一 FAIL → exit 1，绝不虚构「通过」。可覆盖项：`ASR_LOCAL_ENDPOINT` /
 `TTS_LOCAL_ENDPOINT` / `ASR_LOCAL_MODEL` / `TTS_LOCAL_MODEL` /
-`ASR_LOCAL_API_KEY` / `TTS_LOCAL_API_KEY` / `VOICE_SMOKE_TEXT`。
+`ASR_LOCAL_API_KEY` / `TTS_LOCAL_API_KEY` / `VOICE_SMOKE_TEXT` /
+`VOICE_SMOKE_EXPECTED_TEXT`（听写对英文、数字有出入时，设成句子里稳定的一段）。
 
 ## 生命周期管理（M14-04：status / start / stop / restart）
 

@@ -1481,8 +1481,8 @@ variant NULL owner 草稿——只输出计数，不输出生产 ID）。
   （Python 3.11 venv + CPU torch + funasr 1.4.15，127.0.0.1:8010）、
   `bootstrap_cosyvoice_wsl.sh`（Python 3.10 venv + 官方仓库固定 commit
   `074ca6d` + cu128 torch + Fun-CosyVoice3-0.5B-2512，bridge 127.0.0.1:8011）、
-  `smoke_local_voice.py`（真实 HTTP 探测 ASR/TTS，输出 latency/bytes/RIFF/
-  文本与 PASS/FAIL）。模型与 venv 全部落 gitignored `artifacts/voice/`；
+  `smoke_local_voice.py`（真实 HTTP 探测 ASR、TTS 整段与 TTS 流式；
+  含「合成→听写」比对，输出 latency/bytes/听写文本与 PASS/FAIL）。模型与 venv 全部落 gitignored `artifacts/voice/`；
   Windows 从 PowerShell 调 WSL 的命令与引号规则见 `tools/voice/README.md`。
 - **修正轮（supervisor corrections）**：① Python 隔离改经 **uv**（`uv venv
   --python 3.11/3.10 --seed`，uv 探测含 `~/.local/bin`——非登录 bash 的 PATH
