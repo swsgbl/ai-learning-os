@@ -1,3 +1,18 @@
+## 运维 —— compose 固定 LiveKit 镜像摘要，全部容器加日志轮转上限
+
+- **问题一**：主 compose 里 livekit 用的是浮动 tag `livekit/livekit-server:latest`。一次 `pull` 就可能
+  换掉生产信令面，而恢复与预检工具按镜像引用精确匹配——出事时才发现对不上。
+- **改动一**：改成 digest 引用，固定的是当前生产在跑的 v1.13.6（镜像 `org.opencontainers.image.version`
+  标签，与运行中容器的 RepoDigests 一致，二进制不变）。`production_restore_preflight.py` 的 registry
+  锚点与 drift-watch 测试夹具同步，契约测试三方交叉锁定。
+- **问题二**：所有容器都是 json-file 默认配置——日志不限大小，长驻服务会把宿主磁盘慢慢写满。
+- **改动二**：`x-logging` 锚点，七个长驻服务统一 `max-size: 20m`、`max-file: 5`（合计上限 700MB）。
+- **实测**：一次性项目按 `--pull never` 启动固定后的 livekit——healthy、健康端点返回 OK、容器
+  `LogConfig` 为 `json-file` 且带 `max-file:5 max-size:20m`；五种 profile 渲染出的每个服务都带轮转配置。
+- **测试**：+10——五形态渲染面每服务日志有上限、静态 YAML 面（含锚点本体与 2GB 总预算）、主 compose
+  不允许 `:latest`、livekit 按 digest 固定、与预检锚点和 drift-watch 夹具交叉锁定。
+- **生效方式**：已存在的容器要重建一次才拿到日志轮转（compose 首次应用时的预期行为）。
+
 ## 学习 —— 错题本：全部考试答错过的题汇成一本，可筛选、导出、打印
 
 - **做了什么**：新页面 `/mistakes` 与两个只读接口。同一道题跨考试合并成一条，状态（待订正 / 复习中 /
