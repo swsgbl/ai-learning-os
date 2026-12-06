@@ -30,8 +30,8 @@ supervisor 在获准窗口运行）：
   tag → image ID 解析，抓「tag 被移到新镜像」的漂移）。
 - 镜像锚点（已批准的生产发布镜像、烘烤为常量，绝不取自请求/env/文件；
   当前批次见 ANCHOR_RELEASE_LABEL）：
-  API ``aios/api:m23-production-v1`` =
-  ``sha256:a24c24328cac6e398bcaad48b76827ef7b452c5ee6264b46ff3c4b944c3bcc40``；
+  API ``aios/api:m24-production-v1`` =
+  ``sha256:f3b6e5101718ac1985913a318a0abd0f880e2c4fb04a7245f67046ec660e86af``；
   Web ``aios/web:m22-production-v1`` =
   ``sha256:7c1e9f4d984255ded16475baa36648569eceb4febb48efbb8906e541bfc8a26b``。
 - digest fail-closed：运行镜像 ID 与 tag 解析 ID 都必须是
@@ -138,7 +138,7 @@ class ImageAnchor:
 
 
 #: 锚点批次标签（进报告；与 EXPECTED_ANCHORS 同步改）
-ANCHOR_RELEASE_LABEL = "2026-12-03 m23-production-v1 / m22-production-v1"
+ANCHOR_RELEASE_LABEL = "2026-12-06 m24-production-v1 / m22-production-v1"
 
 #: 已批准并实证的生产镜像锚点。每次有意切换 api/web 镜像后必须同步（tag 取自
 #: infra/env.production-recovery 的 AIOS_IMAGE_TAG / AIOS_WEB_IMAGE_TAG，digest =
@@ -148,8 +148,8 @@ ANCHOR_RELEASE_LABEL = "2026-12-03 m23-production-v1 / m22-production-v1"
 EXPECTED_ANCHORS: dict[str, ImageAnchor] = {
     "api": ImageAnchor(
         service="api",
-        tag="aios/api:m23-production-v1",
-        digest_hex="a24c24328cac6e398bcaad48b76827ef7b452c5ee6264b46ff3c4b944c3bcc40",
+        tag="aios/api:m24-production-v1",
+        digest_hex="f3b6e5101718ac1985913a318a0abd0f880e2c4fb04a7245f67046ec660e86af",
     ),
     "web": ImageAnchor(
         service="web",

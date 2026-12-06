@@ -1614,8 +1614,8 @@ python tools/ops/production_drift_watch.py --execute \
 - **固定画像 + 常量锚点**：compose project
   `aios-m14-03-production-rehearsal`（--profile local + --profile search
   覆盖七服务：postgres/redis/minio/api/web/livekit/searxng）；API/Web
-  镜像锚点为已批准的生产发布镜像（当前 `aios/api:m23-production-v1` =
-  `sha256:a24c24328cac6e398bcaad48b76827ef7b452c5ee6264b46ff3c4b944c3bcc40`、
+  镜像锚点为已批准的生产发布镜像（当前 `aios/api:m24-production-v1` =
+  `sha256:f3b6e5101718ac1985913a318a0abd0f880e2c4fb04a7245f67046ec660e86af`、
   `aios/web:m22-production-v1` =
   `sha256:7c1e9f4d984255ded16475baa36648569eceb4febb48efbb8906e541bfc8a26b`；
   以 `production_drift_watch.py` 的 `EXPECTED_ANCHORS` 为准）

@@ -105,3 +105,41 @@ web 镜像 `m22-production-v1` 的公网验证：`https://ndtool.cn/aios` 200；
   原因只有 `image-tag-mismatch:api`、`image-digest-mismatch:api`——有意切换的形状，七服务健康检查全过。
 - **新锚点（本分支）对同一生产状态只读运行**：`drift-watch-20261203-154240`，drift=**false**，pass=28 fail=0，
   退出码 0。合并后从主检出再跑一次确认（§8 第三步）。
+
+## 7. 第三次同步（2026-12-06）：api 切到 `m24-production-v1`，镜像第一次自己报出提交
+
+合并 #488（fastapi 0.118 → 0.165）与 #532（镜像带源码提交）后重建并切换。web 未重建。
+
+| 服务 | tag | image ID | 构建时间（UTC） | 来源 |
+|---|---|---|---|---|
+| api | `aios/api:m24-production-v1` | `sha256:f3b6e5101718ac1985913a318a0abd0f880e2c4fb04a7245f67046ec660e86af` | 2026-12-03 17:05:43 | main `f76d24be`（镜像标签、`/api/v1/version`、逐文件比对三处一致，见下） |
+| web | `aios/web:m22-production-v1` | `sha256:7c1e9f4d984255ded16475baa36648569eceb4febb48efbb8906e541bfc8a26b` | 2026-12-02 23:15:25 | 不变，见 §3 |
+
+**来源证据三处一致**（§5 第三条从这一版起对 api 成立）：
+
+- 镜像标签 `org.opencontainers.image.revision` = `f76d24bedc8ac460a95e94583ce9fdd08e3a82dd`
+- `GET /api/v1/version` → `"git_commit":"f76d24b"`（此前恒为 `not_available`）
+- 运行中容器 198 个源文件与提交 `f76d24be` 逐一比对，198 / 198 一致
+
+**框架大版本升级的接口对比**（切换前，在 `--network none` 的一次性容器里导出两版 OpenAPI 文档比对）：
+fastapi 0.118.3 → **0.165.1**、Starlette 0.48.0 → 1.10.0。
+
+- 操作数 178 → 178，没有增减，**操作定义零变化**
+- 194 个 schema 只有三处不同，且都是纯增量：两个上传体多了文档标注 `contentMediaType`，框架自带的
+  `ValidationError` 多了两个可选字段 `ctx`、`input`
+- 结论：客户端用到的响应结构没有变化，可以直接切换
+
+**切换与验证**：
+
+- 只改 `AIOS_IMAGE_TAG` 一行（m23 → m24），`up -d --no-build --pull never api`；api 容器 8 秒 healthy，
+  启动日志无错误；其余 6 个容器未受影响。回滚 = 改回 `m23-production-v1`（镜像仍在本机）。
+- 本地 `/health`、`/api/v1/version`、`/api/v1/auth/status`、`/api/v1/meta/latest-app` 均 200；公网
+  `/aios/health`、`/aios/api/v1/version`、`/aios/api/v1/auth/status`、`/aios/login` 均 200。
+- 容器内许可证：声明 20 个、UNKNOWN 0 个；fastapi 0.165.1、pydantic 2.14.4、sqlalchemy 2.1.9、
+  livekit 1.1.21。
+- 切换后立即跑一次（旧锚点）：`drift-watch-20261206-035816`，drift=**true**，pass=26 fail=2，原因只有
+  `image-tag-mismatch:api`、`image-digest-mismatch:api`。
+- 新锚点（本分支）对同一生产状态：`drift-watch-20261206-035855`，drift=**false**，pass=28 fail=0，退出码 0。
+
+**构建上的一个教训**：#532 把 `ARG GIT_SHA` 放在了 Dockerfile 开头，构建参数一变，其后所有层缓存失效——
+这一版从 apt、pip 开始全量重建（约 5 分钟），pip 层还会重新解析没钉死的间接依赖。修正（移到末尾）另行提交。
