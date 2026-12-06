@@ -153,6 +153,29 @@ def test_api_image_carries_source_commit() -> None:
     assert "--build-arg GIT_SHA=$(git rev-parse HEAD)" in runbook
 
 
+def test_api_image_source_commit_block_stays_last() -> None:
+    """GIT_SHA 三行必须排在所有 RUN/COPY 之后：构建参数一变，其后所有层的缓存都失效。
+
+    2026-12-04 实测：放在开头时每换一次提交都从 apt/pip 全量重建（约 5 分钟），pip 层还会
+    重新解析没钉死的间接依赖；放在末尾则只重做三行元数据。
+    """
+    dockerfile = (REPO_ROOT / "services" / "api" / "Dockerfile").read_text(
+        encoding="utf-8"
+    )
+    instructions = [line for line in dockerfile.splitlines() if line[:1].isupper()]
+    position = next(
+        (i for i, line in enumerate(instructions) if line.startswith("ARG GIT_SHA=")),
+        None,
+    )
+    assert position is not None, "Dockerfile 缺少 ARG GIT_SHA"
+    heavy = [
+        i
+        for i, line in enumerate(instructions)
+        if line.startswith(("RUN ", "COPY ", "ADD "))
+    ]
+    assert heavy and position > max(heavy), "ARG GIT_SHA 必须排在所有 RUN/COPY/ADD 之后"
+
+
 class _Args:
     def __init__(self, steps: int = 1, yes: bool = False) -> None:
         self.steps = steps

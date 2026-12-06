@@ -1,13 +1,6 @@
 FROM python:3.12-slim
 
-# 源码提交在构建期注入：--build-arg GIT_SHA=$(git rev-parse HEAD)。镜像不带 .git，
-# GET /api/v1/version 的 git_commit 与 OCI revision 标签都从这里读；未传时如实 unknown
-# （/version 回落 not_available，不虚报）。
-ARG GIT_SHA=unknown
-LABEL org.opencontainers.image.revision=${GIT_SHA}
-
-ENV AIOS_GIT_COMMIT=${GIT_SHA} \
-    PYTHONDONTWRITEBYTECODE=1 \
+ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
@@ -32,4 +25,14 @@ COPY infra/smoke_*.sh ./infra/
 COPY tools/voice/smoke_local_voice.py ./tools/voice/smoke_local_voice.py
 
 EXPOSE 8000
+
+# 源码提交在构建期注入：--build-arg GIT_SHA=$(git rev-parse HEAD)。镜像不带 .git，
+# GET /api/v1/version 的 git_commit 与 OCI revision 标签都从这里读；未传时如实 unknown
+# （/version 回落 not_available，不虚报）。
+# 这三行必须留在最后：构建参数一变，其后所有层的缓存都失效——放在前面的话，每换一次
+# 提交都会从 apt/pip 开始全量重建，pip 层还会重新解析没钉死的间接依赖（2026-12-04 实测）。
+ARG GIT_SHA=unknown
+LABEL org.opencontainers.image.revision=${GIT_SHA}
+ENV AIOS_GIT_COMMIT=${GIT_SHA}
+
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
