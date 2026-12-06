@@ -301,3 +301,61 @@ class SubmissionOut(BaseModel):
     rule_version: str
     items: list[GradedItemOut]
     questions: list[ReviewQuestionOut]
+
+
+class MistakeOptionOut(BaseModel):
+    key: str
+    text: str
+
+
+class MistakeRecordOut(BaseModel):
+    """错题本条目：最近一次答错的题面 + 整段答题历史压出来的状态。"""
+
+    paper_id: str
+    question_id: str
+    question_type: str
+    paper_title: str
+    stem: str
+    options: list[MistakeOptionOut]
+    wrong_answers: list[str]
+    last_wrong_answer: str
+    expected: str
+    explanation: str
+    diagnosis: str
+    knowledge: list[str]
+    exam_id: str
+    status: str  # open（待订正）| reviewing（复习中）| mastered（已掌握）
+    wrong_count: int
+    attempt_count: int
+    correct_streak: int
+    first_wrong_at: str
+    last_wrong_at: str
+    last_seen_at: str
+    interval_days: float
+    next_review_at: str
+    overdue_ratio: float
+
+
+class MistakeCountsOut(BaseModel):
+    open: int
+    reviewing: int
+    mastered: int
+    total: int
+
+
+class ConceptMistakesOut(BaseModel):
+    concept_id: str
+    open: int
+    reviewing: int
+    mastered: int
+    total: int
+
+
+class MistakeBookOut(BaseModel):
+    generated_at: str
+    status: str  # 本次筛选的状态口径
+    knowledge: str | None  # 本次筛选的知识点
+    counts: MistakeCountsOut  # 全量计数（不受筛选影响）
+    concepts: list[ConceptMistakesOut]  # 全量知识点计数（不受筛选影响）
+    item_count: int  # 筛选后的条数
+    items: list[MistakeRecordOut]
