@@ -2924,3 +2924,62 @@
 - [x] Phase 6 FSRS 间隔复习 adapter（py-fsrs 6.3：复习队列/到期调度/attempt 绑定真实作答；三端复习作答）（复习完成与真实作答绑定）
 - [x] Phase 7 学习效果评测黄金集（M21 审计深度化：等值前后测黄金集/CTT r_pbis/元认知 gamma 0.19 基线/效应量对照检索练习 g≈0.5-0.7——docs/LEARNING_EFFECT_AUDIT.md）（等值前后测/迁移/校准指标）
 - [x] Phase 8 语音学习闭环分层验收（分层落地：服务端链路 LiveKit+FunASR 真实转写实证/Android 真机真语音/Harmony 8 命令 FSM+恢复槽；弱网/NAT/设备切换分层验收为持续运维显式项）
+
+## 开放内容与参考对标（2026-12-06）
+
+> 背景：用户 2026-12-06 提出参考一批开源项目与 K12 开放课程资源来优化砚席。本节记录
+> 核实后的结论、已落地的改动和待决事项。许可证与条款的事实依据见
+> `docs/delivery/09_SOURCE_REGISTER.md` §5–§6；入库建议初值见
+> `docs/delivery/10_COURSE_SOURCE_SEEDS.md` 附录 A。
+
+**参考清单更正**（逐项核实，依据见登记表 §6）：
+
+| 类别 | 项目 | 许可证 / 模式 | 处理 |
+|---|---|---|---|
+| 错题本 | 小马错题本（fork 为 MIT；原仓库没有 LICENSE 文件） | 开源 | 功能参考 |
+| 学习工作台 | DeepStudent | AGPL-3.0 | 功能参考，不复用代码 |
+| 离线 OCR | Umi-OCR | MIT | 引擎同源（都是 RapidOCR 家族） |
+| 闪卡复习 | Anki；py-fsrs | AGPL-3.0-or-later；MIT | 互操作目标；砚席的 FSRS 适配层用 py-fsrs |
+| 专注屏蔽 | LeechBlock NG | MPL-2.0 | 引导文档里作为组合推荐 |
+| 编程启蒙 | Scratch 3.0；Python；VS Code 源码 | AGPL-3.0 / Apache-2.0；PSF License Version 2；MIT | 学习资源；Scratch 有商标限制 |
+| 专注屏蔽 | Cold Turkey | 非开源：免费版加 Pro 一次性买断 | 更正为「免费增值商业软件」 |
+| 桌面管控 | FocusOn | 找不到权威项目 | 从清单剔除 |
+| 视频播放 | VLC；PotPlayer | GPLv2；闭源免费软件 | — |
+| AI 助手 | 豆包、讯飞星火 PC 版 | 专有免费客户端 | — |
+| 家长管控 | Windows 家庭安全 | 系统内置，免费 | — |
+| 错题采集 | AIMistakeTracker | 只有商店页面，许可未确认 | 不列为参考 |
+
+**差距分析与决定**：
+
+| 能力 | 参考项目的做法 | 砚席现状 | 决定 |
+|---|---|---|---|
+| 错题本 | 小马错题本、DeepStudent 都有 | 已交付（PR #536）：跨考试汇总、状态流转、筛选、CSV 与 Anki 文本导出、打印 | 已完成 |
+| 复习调度 | 小马错题本用固定的艾宾浩斯间隔（1、2、4、7、15、30 天） | FSRS 适配层与 FSRS-lite 重放 | 保持 FSRS，不改回固定间隔 |
+| 组卷打印 | 小马错题本：错题组成 A/B 卷，答案页可分离，存 PDF | 只有整页打印 | P3 |
+| 导出格式 | 小马错题本：JSON、Excel、Word，整库备份 | CSV、Anki 文本 | P3：Excel 与 `.apkg` 牌组包 |
+| 拍照录题 | 小马错题本走云端多模态模型识题；Umi-OCR 离线 OCR | 有「上传文档 → 解析 → 分片」的私有导入链，没有拍照录题入口 | P3：图片 → OCR（沿用 RapidOCR）→ 题目草稿 → 人工确认；默认不出站 |
+| 教材阅读 | DeepStudent：PDF / Word / EPUB 阅读器，五色标注，出处回跳 | 有章节树与证据页码，没有阅读器内的标注回跳 | P3 |
+| 作文批改 | DeepStudent：10 种量规 | 有主观题量规判分，没有作文专项量规 | P3 |
+| 练习题型 | DeepStudent：13 种题型、9 种练习模式 | 教学微循环与定向练习 | 待评估：对照补题型 |
+| 思维导图 | DeepStudent 有 | 有概念图谱与先修关系，没有图视图 | P3：概念图谱可视化 |
+| 学习 Agent | DeepStudent：Agent 直接操作 12 个内置应用 | 确定性学习引擎加受控 AI（动态课程、量规判分） | 不做：定位不同 |
+| 多厂商模型 | DeepStudent：15 个渠道加本地 Ollama | 设置页已有多厂商密钥管理；LLM 走 OpenAI 兼容端点 | 保持 |
+| 数据存放 | DeepStudent：本地优先单机 | 自托管服务端，多端访问 | 保持 |
+| 专注与屏蔽 | LeechBlock NG、Cold Turkey | 无 | 不做进产品：浏览器扩展已足够 |
+
+**待办**：
+
+- [x] P1 错题本（PR #536）
+- [x] P2 K12 开放课程来源逐项核验并写入文档（登记表 §5、种子附录 A）
+- [ ] P3 拍照录题：图片 → OCR → 题目草稿 → 人工确认后入学习库
+- [ ] P3 组卷打印：从错题本选题，A/B 卷，答案页分离
+- [ ] P3 导出：Excel（xlsx）与 Anki `.apkg` 牌组包
+- [ ] P3 教材阅读器内的标注与出处回跳；作文批改量规；概念图谱可视化
+- [ ] 错题本补缺：没作答的题不产生学习事件，目前不进本；Android 与 HarmonyOS 客户端入口
+- [ ] 导航归并：一级入口 9–10 个，移动端底栏两行。产品决策，未擅自改
+- [ ] 来源登记入库：按种子附录 A 的建议初值落 `Source` 记录（tier、license_state、last_verified_at），导入前逐项复核
+
+**边界**：
+
+- 许可会变：PhET、Illustrative Mathematics、Open Up Resources 都在 2024–2026 年对新版本收紧过许可。国家中小学智慧教育平台与 Khan Academy 的条款禁止抓取，只能做入口。
+- 上表「砚席现状」只核对了代码与路线图的对应关系，没有重新做端到端实测。
