@@ -206,6 +206,10 @@ fastapi 0.118.3 → **0.165.1**、Starlette 0.48.0 → 1.10.0。
 - 新锚点（本分支）对同一生产状态：`drift-watch-20261206-113757`，drift=**false**，pass=28 fail=0，退出码 0。
 - 合并（#539）后从主检出再跑一次（`docs/PUBLIC_EDGE_DEPLOYMENT.md` §8 第三步）：
   `drift-watch-20261206-120701`，drift=**false**，pass=28 fail=0，退出码 0。
+- 计划任务（每 15 分钟）自己的报告印证了同一条时间线（报告编号为 UTC）：`drift-watch-20261206-113002`
+  （19:30:02 CST）记到 `compose-service-missing:livekit` 与 `container-not-healthy:livekit`——livekit 尚未
+  恢复，api 与 web 的健康检查没有出现在失败理由里；旧锚点期间（`113541` / `114502` / `120002`）理由只剩
+  api 与 web 的 tag / digest；锚点合并后计划任务自己跑的 `121502` / `123002` / `124502` 均为 drift=**false**。
 
 **回滚**：`m24-production-v1`（api）与 `m22-production-v1`（web）仍在本机；改回 `infra/env.production-recovery`
 的两个 tag 后 `up -d --no-build --pull never api web`。pin 文件的两次改动前各有一份备份
