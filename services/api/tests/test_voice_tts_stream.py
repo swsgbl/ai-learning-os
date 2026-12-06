@@ -1,7 +1,8 @@
 """独立复核 2026-12（语音升级）：TTS 流式 provider 与 `/voice/synthesize/stream` 路由。
 
 - provider（httpx.MockTransport，无网络）：请求形状与整段路径同源（model/input）、
-  空块与奇数字节块被丢弃、采样率取自 bridge 响应头、可选 Bearer、失败固定脱敏文案；
+  HTTP 分块按样本重新切分（一个字节都不丢、每块偶数长度——分块边界与采样边界无关）、
+  采样率取自 bridge 响应头、可选 Bearer、失败固定脱敏文案；
 - 路由：线格式/首块耗时/provider 响应头、不支持的 provider → 404（客户端回落整段
   WAV）、首块之前失败 → 502、空流 → 502、流开始后失败 → 只收到首块。
 """
@@ -80,16 +81,73 @@ def test_local_cosyvoice_stream_request_shape_and_wire_format() -> None:
         seen["body"] = json.loads(request.content)
         seen["auth"] = request.headers.get("Authorization")
         return _stream_response(
-            [b"\x01\x02", b"\x03\x04", b"", b"\x05"], headers={"X-Sample-Rate": "24000"},
+            [b"\x01\x02", b"\x03", b"\x04\x05\x06", b"", b"\x07\x08"], headers={"X-Sample-Rate": "24000"},
         )
 
     provider = LocalCosyVoiceTtsProvider(LOCAL_TTS_ENDPOINT, transport=httpx.MockTransport(handler))
     chunks = _collect(provider)
-    assert chunks == [b"\x01\x02", b"\x03\x04"]  # 空块与奇数字节块被丢弃
+    assert b"".join(chunks) == b"\x01\x02\x03\x04\x05\x06\x07\x08"  # 一个字节都不丢
+    assert all(len(chunk) % 2 == 0 for chunk in chunks)  # 每块都是完整的 16 位样本
     assert seen["url"] == LOCAL_TTS_ENDPOINT + "/audio/speech/stream"
     assert seen["body"] == {"model": MODEL, "input": "请听题"}
     assert seen["auth"] is None  # 空 key 不发 Authorization
     assert provider.stream_sample_rate == 24000
+
+
+#: bridge 一次真实响应的 HTTP 分块长度（2026-12-07 实测，httpx aiter_bytes 的产出边界）：
+#: 与采样边界毫无关系，前两块是奇数
+OBSERVED_HTTP_CHUNK_SIZES = (65529, 47751, 4082, 43918)
+
+
+def _split(data: bytes, sizes: tuple[int, ...]) -> list[bytes]:
+    chunks, offset = [], 0
+    for size in sizes:
+        chunks.append(data[offset:offset + size])
+        offset += size
+    if offset < len(data):
+        chunks.append(data[offset:])
+    return chunks
+
+
+def test_stream_keeps_every_byte_when_http_chunks_are_odd_sized() -> None:
+    """回归：分块按奇数边界切开时，音频不能丢、也不能错位。
+
+    此前的实现把奇数长度的块整块丢掉——这一组分块下丢掉约七成音频，留下的块还错开
+    一个字节，真机上播放出来是沙沙的噪音而不是语音。
+    """
+    pcm = b"".join((value % 32768).to_bytes(2, "little") for value in range(80640 * 2))  # 80,640 样本 = 161,280 字节
+    sizes = OBSERVED_HTTP_CHUNK_SIZES
+    chunks = _split(pcm, sizes)
+    assert [len(chunk) for chunk in chunks][:4] == list(sizes)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _stream_response(chunks, headers={"X-Sample-Rate": "24000"})
+
+    provider = LocalCosyVoiceTtsProvider(LOCAL_TTS_ENDPOINT, transport=httpx.MockTransport(handler))
+    out = _collect(provider)
+
+    assert b"".join(out) == pcm
+    assert all(len(chunk) % 2 == 0 for chunk in out)
+    # 每个产出的块从偶数偏移开始：按 16 位小端解码后就是原来的样本
+    samples = [int.from_bytes(out[0][i:i + 2], "little") for i in range(0, min(len(out[0]), 4000), 2)]
+    assert samples[:2000] == [value % 32768 for value in range(2000)]
+
+
+@pytest.mark.parametrize(
+    ("chunks", "expected"),
+    [
+        ([b"\x01\x02", b"\x03"], b"\x01\x02"),  # 流末尾孤立的半个样本：播不了，丢弃
+        ([b"\x01", b"\x02\x03", b"\x04"], b"\x01\x02\x03\x04"),  # 逐字节到达也能拼回完整样本
+        ([b"", b"", b"\x01\x02"], b"\x01\x02"),  # 空块不产出
+    ],
+)
+def test_stream_reassembles_whole_samples(chunks: list[bytes], expected: bytes) -> None:
+    provider = LocalCosyVoiceTtsProvider(
+        LOCAL_TTS_ENDPOINT, transport=httpx.MockTransport(lambda request: _stream_response(chunks)),
+    )
+    out = _collect(provider)
+    assert b"".join(out) == expected
+    assert all(len(chunk) % 2 == 0 for chunk in out)
 
 
 def test_local_cosyvoice_stream_sends_bearer_when_key_configured() -> None:
@@ -219,6 +277,27 @@ def test_stream_end_marker_is_even_length_and_not_silence() -> None:
     assert len(TTS_STREAM_END_MARKER) % 2 == 0
     assert set(TTS_STREAM_END_MARKER) != {0}
     assert len(TTS_STREAM_END_MARKER) >= 8
+
+
+def test_stream_route_delivers_every_byte_of_odd_sized_http_chunks(monkeypatch) -> None:
+    """端到端（路由 + 真实 provider 代码，只把网络换成假传输）：客户端收到的正文
+    必须是 bridge 给出的全部 PCM 字节再加结束标记——分块是奇数长度也一样。"""
+    pcm = b"".join((value % 32768).to_bytes(2, "little") for value in range(80640 * 2))
+
+    class _OddChunkedBridge(LocalCosyVoiceTtsProvider):
+        def __init__(self, *args, **kwargs) -> None:
+            kwargs["transport"] = httpx.MockTransport(
+                lambda request: _stream_response(_split(pcm, OBSERVED_HTTP_CHUNK_SIZES), headers={"X-Sample-Rate": "24000"})
+            )
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr("app.api.routes.voice.LocalCosyVoiceTtsProvider", _OddChunkedBridge)
+    _configure(monkeypatch, mode="local")
+    with TestClient(create_app(None)) as client:
+        response = client.post("/api/v1/voice/synthesize/stream", json={"text": "请听题"})
+    assert response.status_code == 200
+    assert response.content == pcm + TTS_STREAM_END_MARKER
+    assert response.headers["x-audio-sample-rate"] == "24000"
 
 
 def test_stream_route_disables_proxy_buffering(monkeypatch, _stub_stream_tts) -> None:

@@ -506,7 +506,7 @@ def test_dockerignore_excludes_runtime_bulge_and_secrets() -> None:
 def _container_layout_sandbox(tmp_path: Path) -> Path:
     """容器 /app 布局沙箱：按 Dockerfile COPY 顺序复刻 M14-211 打包面——
     VERSION + infra/smoke_*.sh + tools/voice/smoke_local_voice.py + app 包
-    （app.voice.providers 为探针真实导入目标）。零网络：探针只被启动到
+    （app.voice.providers 与 app.voice.audio_checks 为探针真实导入目标）。零网络：探针只被启动到
     「导入成功、健康探测不可达即干净 FAIL」的形态。"""
     app_root = tmp_path / "container-app"
     (app_root / "infra").mkdir(parents=True)
@@ -520,9 +520,11 @@ def _container_layout_sandbox(tmp_path: Path) -> Path:
     # httpx 为函数内延迟导入——容器内无需真实安装即能走完导入）
     for source in (
         REPO_ROOT / "services" / "api" / "app" / "voice" / "providers.py",
+        # 探针的第二个真实导入目标（合成 → 听写比对的波形判据）；Dockerfile 整包 COPY app，镜像里本来就有
+        REPO_ROOT / "services" / "api" / "app" / "voice" / "audio_checks.py",
     ):
         target = app_root / "app" / "voice" / source.name
-        target.parent.mkdir(parents=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
     return app_root
 
