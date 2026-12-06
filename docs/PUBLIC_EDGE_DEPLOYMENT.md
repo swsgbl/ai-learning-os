@@ -889,6 +889,23 @@ python tools/ops/production_drift_watch.py --execute --confirm "EXECUTE READ-ONL
 
 `drift=false` 只表示本轮锚点吻合；之后健康检查失败或镜像被替换都会重新点亮 drift。
 
+**整体重建之前先跑恢复预检（必须；2026-12-06 补）**：一次 `up` 会重建配置有变化的容器，而 compose
+在任一服务启动失败时中断整批启动——已重建的容器停在「已创建未启动」。2026-12-06 生产 pin 文件里的
+`AIOS_LIVEKIT_BIND_IP` 还是机器此前所在网络的局域网地址，整体重建时 livekit 绑不上，API / Web 停了
+约 3 分 43 秒（`docs/evidence/drift-watch-anchors-2026-12/README.md` §8）。
+
+```bash
+# 只读。渲染各服务发布端口的宿主绑定地址并逐个试绑；下面两个码不得在场
+python tools/ops/production_restore_preflight.py
+#   bind-address-unavailable:<service>  → 把 pin 文件的 AIOS_LIVEKIT_BIND_IP / AIOS_BIND_IP
+#                                        （及配套的 AIOS_PUBLIC_LIVEKIT_URL）改成本机当前地址
+#                                        或 127.0.0.1 后重跑；不要 up
+#   bind-address-check-failed           → compose 渲染结果读不出端口绑定，人工核对
+```
+
+栈已 healthy 时绑定地址失效只是提示（恢复路径会跳过 `up`）——但下一次重建该服务就会失败，同样要先改。
+`production_recovery.py` 在 `up` 之前做同一项检查（dry-run 与 enforce 同语义）。
+
 fail-closed 提醒：`AIOS_BIND_IP` 非 loopback 时 API 启动强制生产校验；
 CORS 不得放宽为 `*`（preflight 断言精确回显）；cookie 非 Secure/SameSite=None
 组合会被 preflight 判 FAIL。

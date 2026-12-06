@@ -1,3 +1,26 @@
+## 恢复 —— 发布端口的宿主绑定地址失效时，在动任何容器之前拒绝
+
+- **背景**：2026-12-06 的生产中断（见上一条）——pin 文件里的 LiveKit 绑定地址是机器此前所在网络的
+  局域网地址，整体 `up` 时 livekit 绑不上，compose 中断整批启动，已重建的容器停在「已创建未启动」。
+- **恢复编排**（`production_recovery.py`）：`up` 之前只读渲染各服务发布端口的宿主绑定地址
+  （`compose config --format json`），通配与回环不查，其余地址逐个做一次 0 端口试绑（即开即关）。
+  系统明确拒绝「地址不属于本机」→ 输出 `bind-address-unavailable` 并在 `up` 之前 fail-closed
+  （dry-run 与 enforce 同语义）；渲染结果读不出 → `bind-address-check-failed` 同样拒绝。
+  探测没有结论（端口耗尽等）不当作失效——误拦恢复比漏拦更伤可用性。健康栈跳过 `up`，不触发。
+- **恢复预检**（`production_restore_preflight.py`）：同一项检查——栈非 healthy 时是阻塞码
+  `bind-address-unavailable:<service>`（抑制恢复建议，`--apply` 零动作）；栈 healthy 时只是提示
+  （下一次重建该服务会失败）。报告新增 `bind_addresses` 段，schema 升到 `/3`；发布门
+  （`public_mobile_release_gate.py`）同步，并加了一条交叉锁定测试。
+- **为什么是试绑而不是查网卡列表**：当事机器上 Windows 列出的 4 个 `169.254.x.x` 链路本地地址实际
+  绑不上——地址列表会误判，试绑与 Docker 发布端口是同一个判定。事故地址 `192.168.8.3` 在当事机器上
+  正是以「地址不可用」被拒绝。
+- **不回显地址**：非回环绑定地址是部署事实，日志与报告只出现服务名。
+- **真机验证（只读）**：对当前生产状态运行预检 → `stack-healthy`、`verdict: healthy`、无需核对；
+  用合成 env（不含任何真实值）指向 `192.168.8.3` → 报出 `livekit` 不在本机；指向当前局域网地址 → 不报。
+  「栈非 healthy 时阻塞」这条路径只有测试覆盖——生产栈是健康的，不会为了让它演示而弄停。
+- **文档**：`tools/ops/README.md` 恢复流程；`docs/PUBLIC_EDGE_DEPLOYMENT.md` §8 新增
+  「整体重建之前先跑恢复预检」。
+
 ## 生产 —— api 切到 `m25-production-v1`、web 切到 `m23-production-v1`，7 个容器整体重建；一次约 3 分 43 秒的中断
 
 - **做了什么**：合并 #533–#537 后重建 api 与 web，并第一次用同一份 compose 把 7 个长驻容器全部重建

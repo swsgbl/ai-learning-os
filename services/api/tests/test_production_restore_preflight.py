@@ -24,6 +24,12 @@ r"""M14-231 tools/ops/production_restore_preflight.py 契约测试：只读分�
 - 监听交叉分类：未运行而端口被占 = port-conflict；运行中而端口不通 =
   listener-missing（web 动作指向 production_web_gateway）；公网边缘恒
   uncertain（不阻塞、不探测）；
+- 发布端口的宿主绑定地址（2026-12-06 生产中断的教训）：compose config
+  --format json 只读渲染 + 0 端口试绑——地址已不在本机：栈非 healthy =
+  bind-address-unavailable:<service> 阻塞（抑制恢复建议、--apply 零动作），
+  栈 healthy = 仅提示；渲染读不出 = bind-address-check-failed（与栈状态
+  无关；引擎/compose 已阻塞时不重复报）；探测没有结论不计失效；地址值
+  绝不进入日志/报告；码与 production_recovery 交叉锁定；
 - verdict/exit：blocked→1，restore-required/healthy→0；
 - secret 抑制：marker secret 值（env 值 + compose stderr 回显注入）绝不出现在
   任何日志行、stdout、JSON 报告；报告零本机绝对路径；
@@ -89,6 +95,8 @@ class FakeRunner:
                  volume_ls_rc: int = 0,
                  containers: dict[str, tuple[str, str]] | None = None,
                  missing_images: frozenset[str] = frozenset(),
+                 bind_hosts: dict[str, str] | None = None,
+                 render_unreadable: bool = False,
                  recovery_dry_rc: int = 0, recovery_enforce_rc: int = 0,
                  recovery_out: str = "[recovery] === 结果: OK ===\n") -> None:
         self.engine_ready = engine_ready
@@ -96,6 +104,11 @@ class FakeRunner:
         self.services = services
         self.compose_stderr = compose_stderr
         self.declared_volumes = declared_volumes
+        # 2026-12-06 绑定地址预检回放：compose config --format json 的渲染结果。
+        # 默认全部服务绑定回环（无需探测）；bind_hosts = 带具体绑定地址的服务；
+        # render_unreadable = 渲染原文读不出（空串）
+        self.bind_hosts = dict(bind_hosts or {})
+        self.render_unreadable = render_unreadable
         # 默认：三个生产卷全在（默认路径 = 卷面无阻塞）
         self.existing_volumes = (
             tuple(f"{PROJECT}_{key}" for key in ("postgres-data", "minio-data", "searxng-cache"))
@@ -133,6 +146,14 @@ class FakeRunner:
                     return pr.recovery.CommandResult(argv, 1, "", "render failed")
                 return pr.recovery.CommandResult(
                     argv, 0, "\n".join(sorted(self.declared_volumes)) + "\n", "")
+            if "--format" in argv:
+                if self.render_unreadable:
+                    return pr.recovery.CommandResult(argv, 0, "", "")
+                services = {
+                    name: {"ports": [{"host_ip": self.bind_hosts.get(name, "127.0.0.1")}]}
+                    for name in self.services
+                }
+                return pr.recovery.CommandResult(argv, 0, json.dumps({"services": services}), "")
             return pr.recovery.CommandResult(argv, 0, "", "")
         if argv[:2] == ("docker", "ps"):
             rows = "".join(
@@ -156,17 +177,29 @@ class FakeRunner:
 
 
 class FakeProbe:
-    """伪监听探测：预制开放端口与 /health 状态码（零网络）。"""
+    """伪监听探测：预制开放端口与 /health 状态码；预制「不在本机」与「探测没有
+    结论」的绑定地址（零网络）。"""
 
-    def __init__(self, *, open_ports: frozenset[int] = frozenset(), health_status: int | None = None) -> None:
+    def __init__(self, *, open_ports: frozenset[int] = frozenset(), health_status: int | None = None,
+                 unavailable_hosts: frozenset[str] = frozenset(),
+                 inconclusive_hosts: frozenset[str] = frozenset()) -> None:
         self.open_ports = frozenset(open_ports)
         self.health_status = health_status
+        self.unavailable_hosts = frozenset(unavailable_hosts)
+        self.inconclusive_hosts = frozenset(inconclusive_hosts)
+        self.probed: list[str] = []
 
     def tcp_open(self, host: str, port: int) -> bool:
         return port in self.open_ports
 
     def http_get_status(self, host: str, port: int, path: str) -> int | None:
         return self.health_status if port in self.open_ports else None
+
+    def can_bind(self, host: str) -> bool | None:
+        self.probed.append(host)
+        if host in self.unavailable_hosts:
+            return False
+        return None if host in self.inconclusive_hosts else True
 
 
 def _env_text() -> str:
@@ -715,6 +748,123 @@ def test_apply_propagates_enforce_failure(tmp_path: Path) -> None:
     code = pr.main(_apply_args(env, pr.CONFIRM_PHRASE), runner=runner, probe=FakeProbe())
     assert code == pr.EXIT_BLOCKED
     assert len(runner.recovery_calls()) == 2
+
+
+# ---------------------------------------------------------------- 绑定地址（2026-12-06）
+
+#: TEST-NET-3 文档保留地址（RFC 5737）：必不属于任何主机；也是「地址值绝不
+#: 进入日志/报告」断言的标记
+STALE_LAN_IP = "203.0.113.7"
+BIND_CLEAN = {"check_failed": False, "services_with_specific_bind": [], "unavailable": []}
+
+
+def test_bind_unavailable_services_pure() -> None:
+    """只有探测明确返回 False 才计失效；None（没有结论）不计；确定性顺序。"""
+    port_hosts = {"livekit": {STALE_LAN_IP, "192.0.2.9"}, "api": {"198.51.100.4"}}
+    # 198.51.100.4 与 STALE_LAN_IP 可绑定，只有 192.0.2.9 不在本机
+    assert pr.bind_unavailable_services(port_hosts, lambda host: host != "192.0.2.9") == ("livekit",)
+    assert pr.bind_unavailable_services(port_hosts, lambda _host: False) == ("api", "livekit")
+    assert pr.bind_unavailable_services(port_hosts, lambda _host: None) == ()
+    assert pr.bind_unavailable_services({}, lambda _host: False) == ()
+
+
+def test_bind_address_unavailable_blocks_when_up_would_run(tmp_path: Path) -> None:
+    """栈不在场（恢复会执行 up）+ livekit 绑定地址不在本机 → 阻塞
+    bind-address-unavailable:livekit、恢复建议被抑制、--apply 零动作；地址值
+    绝不进入日志/报告。"""
+    env = tmp_path / "pin.env"
+    env.write_text(_env_text(), encoding="utf-8")
+    probe = FakeProbe(unavailable_hosts=frozenset({STALE_LAN_IP}))
+    report, log = _assess(FakeRunner(bind_hosts={"livekit": STALE_LAN_IP}), probe, env)
+    assert report["verdict"] == pr.VERDICT_BLOCKED
+    assert f"{pr.BLOCK_BIND_ADDRESS_UNAVAILABLE}:livekit" in report["blockers"]
+    assert report["bind_addresses"] == {
+        "check_failed": False, "services_with_specific_bind": ["livekit"], "unavailable": ["livekit"]}
+    assert not any("production_recovery.py" in action for action in report["actions"])
+    assert any("不要执行 compose up" in action and "AIOS_LIVEKIT_BIND_IP" in action
+               for action in report["actions"])
+    assert probe.probed == [STALE_LAN_IP]
+    assert STALE_LAN_IP not in "\n".join(log.lines) + json.dumps(report, ensure_ascii=False)
+    apply_runner = FakeRunner(bind_hosts={"livekit": STALE_LAN_IP})
+    code = pr.main(["--apply", "--env-file", str(env), "--confirm-phrase", pr.CONFIRM_PHRASE],
+                   runner=apply_runner, probe=FakeProbe(unavailable_hosts=frozenset({STALE_LAN_IP})))
+    assert code == pr.EXIT_BLOCKED
+    assert apply_runner.recovery_calls() == []  # 零动作：dry-run 门都不发起
+
+
+def test_bind_address_unavailable_is_only_a_note_on_healthy_stack(tmp_path: Path) -> None:
+    """栈 healthy → 恢复路径跳过 up，绑定地址失效只是提示（下一次重建会
+    失败）；verdict 仍是 healthy，不阻塞发布门。"""
+    env = tmp_path / "pin.env"
+    env.write_text(_env_text(), encoding="utf-8")
+    probe = FakeProbe(open_ports=frozenset({API_PORT, WEB_PORT}), health_status=200,
+                      unavailable_hosts=frozenset({STALE_LAN_IP}))
+    report, _ = _assess(FakeRunner(containers=_healthy_containers(), bind_hosts={"livekit": STALE_LAN_IP}),
+                        probe, env)
+    assert report["verdict"] == pr.VERDICT_HEALTHY
+    assert report["blockers"] == []
+    assert f"{pr.NOTE_BIND_ADDRESS_UNAVAILABLE}:livekit" in report["notes"]
+    assert report["bind_addresses"]["unavailable"] == ["livekit"]
+
+
+def test_bind_render_unreadable_fails_closed_even_on_healthy_stack(tmp_path: Path) -> None:
+    """渲染结果读不出端口绑定 → bind-address-check-failed（查询不出不等于
+    可用），与栈状态无关。"""
+    env = tmp_path / "pin.env"
+    env.write_text(_env_text(), encoding="utf-8")
+    probe = FakeProbe(open_ports=frozenset({API_PORT, WEB_PORT}), health_status=200)
+    report, _ = _assess(FakeRunner(containers=_healthy_containers(), render_unreadable=True), probe, env)
+    assert pr.BLOCK_BIND_ADDRESS_CHECK_FAILED in report["blockers"]
+    assert report["verdict"] == pr.VERDICT_BLOCKED
+    assert report["bind_addresses"]["check_failed"] is True
+    assert report["bind_addresses"]["services_with_specific_bind"] is None
+    assert probe.probed == []
+
+
+def test_bind_check_not_double_reported_when_engine_or_compose_down(tmp_path: Path) -> None:
+    """引擎不可用 / compose 无效：各自已有阻塞，不再叠 bind-address-check-failed。"""
+    env = tmp_path / "pin.env"
+    env.write_text(_env_text(), encoding="utf-8")
+    engine_down, _ = _assess(FakeRunner(engine_ready=False), FakeProbe(), env)
+    assert pr.BLOCK_DOCKER_UNAVAILABLE in engine_down["blockers"]
+    assert pr.BLOCK_BIND_ADDRESS_CHECK_FAILED not in engine_down["blockers"]
+    compose_down, _ = _assess(FakeRunner(compose_ok=False), FakeProbe(), env)
+    assert pr.BLOCK_COMPOSE_CONFIG_INVALID in compose_down["blockers"]
+    assert pr.BLOCK_BIND_ADDRESS_CHECK_FAILED not in compose_down["blockers"]
+
+
+def test_bind_probe_inconclusive_does_not_block(tmp_path: Path) -> None:
+    """探测没有结论（端口耗尽等）≠ 地址失效：不阻塞、不进 unavailable。"""
+    env = tmp_path / "pin.env"
+    env.write_text(_env_text(), encoding="utf-8")
+    probe = FakeProbe(inconclusive_hosts=frozenset({STALE_LAN_IP}))
+    report, _ = _assess(FakeRunner(bind_hosts={"livekit": STALE_LAN_IP}), probe, env)
+    assert report["verdict"] == pr.VERDICT_RESTORE_REQUIRED
+    assert report["bind_addresses"] == {
+        "check_failed": False, "services_with_specific_bind": ["livekit"], "unavailable": []}
+
+
+def test_bind_loopback_only_render_never_probes(tmp_path: Path) -> None:
+    env = tmp_path / "pin.env"
+    env.write_text(_env_text(), encoding="utf-8")
+    probe = FakeProbe()
+    report, _ = _assess(FakeRunner(), probe, env)
+    assert report["bind_addresses"] == BIND_CLEAN
+    assert probe.probed == []
+
+
+def test_real_probe_can_bind_delegates_to_recovery() -> None:
+    """RealProbe.can_bind = recovery.host_can_bind：真实 0 端口试绑（即开即关，
+    不连接任何地址）——回环可绑定，TEST-NET-3 地址不属于本机。"""
+    assert pr.RealProbe().can_bind("127.0.0.1") is True
+    assert pr.RealProbe().can_bind(STALE_LAN_IP) is False
+
+
+def test_bind_codes_cross_locked_with_recovery() -> None:
+    recovery = _load_module(RECOVERY_SCRIPT, "production_recovery_for_bind_xlock")
+    assert pr.BLOCK_BIND_ADDRESS_UNAVAILABLE == recovery.BIND_ADDRESS_UNAVAILABLE
+    assert pr.BLOCK_BIND_ADDRESS_CHECK_FAILED == recovery.BIND_ADDRESS_CHECK_FAILED
+    assert pr.NOTE_BIND_ADDRESS_UNAVAILABLE == recovery.BIND_ADDRESS_UNAVAILABLE
 
 
 # ---------------------------------------------------------------- CLI / 源码契约

@@ -16,6 +16,7 @@ read-back verification, and actionable read-only next-step commands.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -850,3 +851,19 @@ def test_source_has_no_network_subprocess_env_secret_surface():
         "adb",
     ):
         assert forbidden not in source, f"forbidden surface: {forbidden}"
+
+
+# ------------------------------------------------------------ 与子工具交叉锁定
+
+
+def test_restore_schema_cross_locked_with_restore_preflight_source():
+    """发布门消费的 schema / tool 必须与 tools/ops/production_restore_preflight.py
+    的常量逐字一致——预检升版而不同步这里，发布门会一律拒绝新报告。"""
+    script = REPO_ROOT / "tools" / "ops" / "production_restore_preflight.py"
+    spec = importlib.util.spec_from_file_location("restore_preflight_for_gate_xlock", script)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclass 解析注解需要
+    spec.loader.exec_module(module)
+    assert module.SCHEMA == gate.RESTORE_SCHEMA
+    assert module.TOOL_NAME == gate.RESTORE_TOOL
