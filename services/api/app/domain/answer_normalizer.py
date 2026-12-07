@@ -3,7 +3,7 @@
 「语音答案只生成规范化答案事件，最终提交由服务端判定」：
 - 本模块只做规范化（槽位/转写文本 → 标准答案串），不判对错、不落库；
 - 规范化语义与判分器（app/domain/grading.py）一致：mcq 字母大写且必须存在于
-  选项集、true_false 对/错归一 T/F、short_answer 去空白，essay 不支持语音作答；
+  选项集、true_false 对/错归一 T/F、short_answer / essay 取转写文本（去首尾空白）；
 - 输出规范化事件草案（question_id/answer/intent/transcript/source），由 API 层
   经 exam repository 确定性提交（M4-03 语义）并记录事件（event_id 幂等）。
 
@@ -18,10 +18,6 @@ from app.domain.grading import normalize_type
 from app.domain.models import Question
 
 SOURCE_VOICE = "voice"
-
-_QTYPE_LABELS = {
-    "essay": "该题型为主观题，暂不支持语音作答，请使用书面作答",
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,12 +58,9 @@ def normalize_answer(
     - mcq：letter 大写且必须 ∈ 选项 keys；ordinal 1-based 取该位置上的选项键，不得超界；
     - true_false：先看槽位——ordinal 取该位置上的选项键、letter 是 T/F（或对/错）——再看转写文本
       （对/正确/T → T，错/错误/F → F）；
-    - short_answer：转写去首尾空白作为答案草案（判定仍由服务端判分器执行）；
-    - essay：不支持语音作答。
+    - short_answer / essay：转写去首尾空白作为答案文本（与书面作答同等对待；判定仍由服务端执行）。
     """
     qtype = normalize_type(question.type)
-    if qtype == "essay":
-        return _invalid(question, _QTYPE_LABELS["essay"], transcript, intent, confidence)
 
     if qtype == "mcq":
         keys = {option.key.upper(): option.key for option in question.options}
@@ -102,7 +95,7 @@ def normalize_answer(
             answer = judgement_from_text(transcript)
         if answer is None:
             return _invalid(question, "没有听清判断（请说「对」或「错」）", transcript, intent, confidence)
-    elif qtype == "short_answer":
+    elif qtype in {"short_answer", "essay"}:
         answer = transcript.strip()
         if not answer:
             return _invalid(question, "没有听清作答内容", transcript, intent, confidence)

@@ -108,8 +108,8 @@ def test_short_answer_strips_text() -> None:
     assert result.is_valid and result.answer == "导数"
 
 
-def test_essay_voice_rejected() -> None:
-    question = Question(
+def _essay() -> Question:
+    return Question(
         id="q_e",
         type="essay",
         stem="论述",
@@ -121,9 +121,19 @@ def test_essay_voice_rejected() -> None:
         ),
         knowledge=("k",),
     )
-    result = normalize_answer(question, letter="B", transcript="选 B")
-    assert not result.is_valid
-    assert "主观题" in result.reason
+
+
+def test_essay_voice_answer_is_the_transcript() -> None:
+    """论述题口述作答：转写就是答案文本，与书面作答同等对待（与简答题同一分支）。
+
+    以前这里直接拒绝（「该题型为主观题，暂不支持语音作答」）——AI 生成的课程卷整卷都是论述题，
+    语音陪练对它只能读题，用户没有办法作答。
+    """
+    result = normalize_answer(_essay(), transcript="  系统集成是把多个子系统连成一个整体。 ")
+    assert result.is_valid
+    assert result.answer == "系统集成是把多个子系统连成一个整体。"
+    empty = normalize_answer(_essay(), letter="B", transcript="   ")
+    assert not empty.is_valid and "没有听清" in empty.reason
 
 
 def test_normalize_type_aliases_consistent() -> None:
