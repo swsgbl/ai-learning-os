@@ -76,3 +76,41 @@ def test_study_view_owner_isolation(client):
     paper_id = _materialize(client, a, "学 SQL")
     b = _login(client, "study_dave")
     assert client.get(f"/api/v1/papers/{paper_id}/study", headers=b).status_code == 404
+
+
+def test_study_view_tolerates_two_drafts_pointing_at_the_same_paper(client):
+    """同一份试卷被两个课程草稿回写（重新生成 / 重试）：学习视图取最新的那个，不再 500。
+
+    现网 2026-12-07 实测：用户打开学习页报 500（MultipleResultsFound）。
+    """
+    from sqlalchemy import update
+
+    from app.db.orm import CourseGenerationDraftRow
+
+    h = _login(client, "study_erin")
+    _publish_dag(client, h, "study_erin")
+    first = client.post("/api/v1/courses/generation-drafts", json={"goal": "学 SQL"}, headers=h)
+    assert first.status_code == 201, first.text
+    mat = client.post(f"/api/v1/courses/generation-drafts/{first.json()['id']}/materialize", headers=h)
+    assert mat.status_code == 201, mat.text
+    paper_id = mat.json()["paper_id"]
+    second = client.post("/api/v1/courses/generation-drafts", json={"goal": "再学一遍 SQL"}, headers=h)
+    assert second.status_code == 201, second.text
+    draft_ids = [first.json()["id"], second.json()["id"]]
+
+    async def point_both_drafts_at_paper():
+        # 这条测试路径不触发草稿回写（两个草稿的 materialized_paper_id 都还是空），
+        # 直接按线上出现过的形态摆数据：两个草稿指向同一份试卷
+        async with client.app.state.sessionmaker() as session:
+            await session.execute(
+                update(CourseGenerationDraftRow)
+                .where(CourseGenerationDraftRow.id.in_(draft_ids))
+                .values(materialized_paper_id=paper_id)
+            )
+            await session.commit()
+
+    client.portal.call(point_both_drafts_at_paper)
+
+    resp = client.get(f"/api/v1/papers/{paper_id}/study", headers=h)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["chapter_count"] >= 1

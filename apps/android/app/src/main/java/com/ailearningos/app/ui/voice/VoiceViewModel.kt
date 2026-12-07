@@ -63,22 +63,34 @@ data class VoiceLive(
     val questionPosition: Int get() = questionIndex + 1
     val isAnnouncing: Boolean get() = status == "READING_QUESTION" || status == "READING_OPTIONS"
 
-    /** 当前题没有选项（简答等）：陪练只读题，没有可口述或点选的答案 */
+    /** 当前题没有选项（简答、论述等）：答案是一段话或一个词，不是「选项」——走服务端 /answers 按文本收 */
     val needsWrittenAnswer: Boolean get() = question?.options?.isEmpty() == true
 
+    /** 现在能不能作答（选择题：口述或点选项；书面作答题：录音或输入文字后提交） */
     val acceptsAnswer: Boolean
-        get() = examClosed == null && !needsWrittenAnswer && (
+        get() = examClosed == null && (
             status == "WAITING_ANSWER" || status == "CLARIFYING" || status == "ANSWER_COMMITTED"
         )
+
+    /** 能不能按「选项」作答（点选，或口述「选 B」）——书面作答题没有选项 */
+    val acceptsSpokenOption: Boolean get() = acceptsAnswer && !needsWrittenAnswer
 }
 
 /** 没有选项的题在读选项阶段播的一句说明（不发起空的合成请求——服务端对空文本直接拒绝） */
 internal const val WRITTEN_ANSWER_ANNOUNCEMENT =
-    "这道题需要自己写答案，语音陪练暂时不能代为作答。可以点「跳过本题」，或者回到学习页用「直接考试」作答。"
+    "这道题需要自己作答。请点「录音」，说出你的答案，说完再点一次；也可以直接输入文字。识别结果会先显示出来，确认后再提交。"
 
-/** 需要文字作答的题在作答区显示的说明 */
+/** 需要书面作答的题在作答区显示的说明 */
 internal const val WRITTEN_ANSWER_HINT =
-    "简答题需要输入文字作答，语音陪练只读题。想作答可回到学习页，用「直接考试」输入答案；或点下方「跳过本题」。"
+    "这道题没有选项。点「录音作答」说出你的答案，或直接输入文字；识别结果会先显示出来，点「提交作答」确认。"
+
+/** 录音识别完、还没提交时的一句说明（识别可能有错，先让人看一眼） */
+internal const val WRITTEN_ANSWER_DRAFT_NOTICE =
+    "听到的是上面这句话。确认无误请点「提交作答」；不对可以重新录音，或直接修改文字。"
+
+/** 录音里没有识别出任何字（没出声、太轻或识别失败）：如实说没听清，不摆出「听到的是上面这句话」 */
+internal const val BLANK_TRANSCRIPT_NOTICE =
+    "没有听清。请靠近麦克风再说一次，或直接输入文字。"
 
 /** 考试已不能作答时的一句话；仍可作答返回 null */
 internal fun examClosedMessage(session: ExamSession): String? = when {
@@ -151,6 +163,13 @@ class VoiceViewModel(
 
     /** 已自动播报过的 (状态:题号)，防止 resume 对齐/命令自环重复开播 */
     private var announcedKey: String? = null
+
+    /**
+     * 麦克风权限记在 VM 上而不是只放在会话快照里：页面一进入就会读系统授权并写进来，
+     * 那时会话往往还在加载（Live 还不存在），只写快照会丢——之后每次进入都录不了音
+     * （模拟器实测：已授权后重新进入，点「录音作答」提示未授权且不弹系统弹窗）。
+     */
+    private var micGranted: Boolean = false
 
     private var beginJob: Job? = null
     private var commandJob: Job? = null
@@ -271,7 +290,7 @@ class VoiceViewModel(
                 question = resumed.question,
                 committedAnswer = resumed.committedAnswer,
                 restored = restored,
-                micGranted = currentLive()?.micGranted ?: false,
+                micGranted = micGranted,
             ),
         )
         if (restored) refreshExamClosure() // 续接的会话可能挂在早已超时/交卷的考试上
@@ -308,6 +327,8 @@ class VoiceViewModel(
                 clarifiedQuestion = clarifiedQuestion,
                 // 换题后旧答案/澄清不再相关；同题覆盖提交保留旧值等 resume 刷新
                 committedAnswer = if (indexChanged) null else it.committedAnswer,
+                // 换题后输入框里没提交的草稿（上一题听到的话）不能带到下一题
+                inputText = if (indexChanged) "" else it.inputText,
                 notice = null,
                 // 状态已经推进：上一段播报的失败不再成立（跳过播报后别一直挂着「播报失败」）
                 ttsError = if (previous?.status == session.status) it.ttsError else null,
@@ -545,7 +566,7 @@ class VoiceViewModel(
         val question = live.question ?: return
         if (live.busy) return
         when {
-            live.acceptsAnswer -> sendAnswerCommand(question.id, key)
+            live.acceptsSpokenOption -> sendAnswerCommand(question.id, key)
             live.isAnnouncing -> updateLive { it.copy(notice = "正在播报本题，播报完成或打断后再作答") }
         }
     }
@@ -568,7 +589,7 @@ class VoiceViewModel(
     fun submitTranscript() {
         val live = currentLive() ?: return
         val transcript = live.inputText.trim()
-        // 文字/口述只认选项字母：没有选项的题或考试已结束时没有可提交的答案
+        // 文字/口述：选择题只认选项；书面作答题把整段文字当答案。考试已结束时都不能提交
         if (transcript.isEmpty() || live.busy || !live.acceptsAnswer) return
         commandJob?.cancel()
         commandJob = viewModelScope.launch {
@@ -583,6 +604,11 @@ class VoiceViewModel(
 
     private suspend fun applyTranscript(transcript: String) {
         val currentSessionId = sessionId ?: return
+        val live = currentLive()
+        if (live != null && live.needsWrittenAnswer) {
+            applyWrittenAnswer(currentSessionId, transcript)
+            return
+        }
         try {
             val out = voice.intent(currentSessionId, transcript)
             if (out.fsmApplied && out.session != null) {
@@ -606,9 +632,34 @@ class VoiceViewModel(
         else -> "该语音指令请使用界面上的播放控制按钮"
     }
 
+    /** 书面作答题：整段文字当答案交给服务端 /answers（与网页端同一条路）；服务端不收就把它说的原因告诉用户 */
+    private suspend fun applyWrittenAnswer(currentSessionId: String, transcript: String) {
+        try {
+            val out = voice.submitAnswer(currentSessionId, transcript)
+            if (out.accepted && out.session != null) {
+                updateLive { it.copy(inputText = "", notice = null) }
+                adoptSessionAfterCommand(out.session, out.clarifiedQuestion)
+                // 服务端收下的就是这段文字：当场显示「已提交答案」，不等下一次恢复
+                out.normalizedAnswer?.let { answer -> updateLive { it.copy(committedAnswer = answer) } }
+            } else if (out.session != null) {
+                // 服务端没收：以它返回的状态为准，把原因显示并读出来；草稿留着，方便修改后重提
+                adoptSessionAfterCommand(out.session, out.clarifiedQuestion ?: "没有听清作答内容，请重新说或修改文字后再提交。")
+            } else {
+                updateLive { it.copy(notice = "没有听清作答内容，请重新说或修改文字后再提交") }
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (cause: AppError) {
+            handleCommandFailure(currentSessionId, cause)
+        } catch (_: Throwable) {
+            updateLive { it.copy(error = AppError(AppErrorKind.UNEXPECTED).userMessage) }
+        }
+    }
+
     // ---------- 录音（真实 ASR 代理：采集 WAV → 服务端转写 → intents） ----------
 
     fun setMicGranted(granted: Boolean) {
+        micGranted = granted
         updateLive { it.copy(micGranted = granted) }
     }
 
@@ -645,7 +696,20 @@ class VoiceViewModel(
                 val started = clock()
                 val transcription = voice.transcribe(wav)
                 reportTraceBestEffort(stage = "asr", durationMillis = clock() - started)
-                applyTranscript(transcription.text)
+                if (currentLive()?.needsWrittenAnswer == true) {
+                    // 书面作答题：识别可能有错，先把听到的话放进输入框，等人确认后再提交（不直接记成答案）。
+                    // 一个字都没识别出来时输入框保持原样，如实提示没听清（模拟器虚拟麦克风实测：静音转写为空）
+                    val heard = transcription.text.trim()
+                    updateLive {
+                        if (heard.isEmpty()) {
+                            it.copy(notice = BLANK_TRANSCRIPT_NOTICE)
+                        } else {
+                            it.copy(inputText = heard, notice = WRITTEN_ANSWER_DRAFT_NOTICE)
+                        }
+                    }
+                } else {
+                    applyTranscript(transcription.text)
+                }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (cause: AudioEngineException) {

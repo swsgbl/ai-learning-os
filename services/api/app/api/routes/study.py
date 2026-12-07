@@ -116,14 +116,20 @@ async def paper_study_view(request: Request, paper_id: str) -> StudyViewOut:
             .scalars()
             .all()
         )
-        # M15-024：经 materialized_paper_id 反查课程草稿（plan 含学习材料）
+        # M15-024：经 materialized_paper_id 反查课程草稿（plan 含学习材料）。
+        # 同一份试卷可能被多个草稿回写（重新生成 / 重试）：取最新的一个。以前用
+        # scalar_one_or_none，出现第二条草稿整个学习视图就 500（现网 2026-12-07 实测）
         draft = (
-            await session.execute(
-                select(CourseGenerationDraftRow)
-                .where(CourseGenerationDraftRow.materialized_paper_id == paper_id)
-                .order_by(CourseGenerationDraftRow.created_at.desc())
+            (
+                await session.execute(
+                    select(CourseGenerationDraftRow)
+                    .where(CourseGenerationDraftRow.materialized_paper_id == paper_id)
+                    .order_by(CourseGenerationDraftRow.created_at.desc())
+                )
             )
-        ).scalar_one_or_none()
+            .scalars()
+            .first()
+        )
         if draft is None:
             # 存量兜底：owner + 标题前缀匹配（0032 迁移已回填，此路径仅防边缘）
             draft_rows = (

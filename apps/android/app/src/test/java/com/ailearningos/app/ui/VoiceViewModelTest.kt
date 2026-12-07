@@ -8,6 +8,7 @@ import com.ailearningos.app.core.AppError
 import com.ailearningos.app.core.AppErrorKind
 import com.ailearningos.app.data.local.VoiceResumeSlot
 import com.ailearningos.app.data.model.VoiceIntentResult
+import com.ailearningos.app.data.model.VoiceTranscription
 import com.ailearningos.app.testutil.FakeAudioCaptureEngine
 import com.ailearningos.app.testutil.FakeAudioPlaybackEngine
 import com.ailearningos.app.testutil.FakeExamGateway
@@ -18,11 +19,16 @@ import com.ailearningos.app.testutil.MainDispatcherRule
 import com.ailearningos.app.testutil.examSessionFixture
 import com.ailearningos.app.testutil.voiceQuestionFixture
 import com.ailearningos.app.testutil.voiceSessionFixture
+import com.ailearningos.app.data.model.VoiceResume
+import com.ailearningos.app.data.VoiceGateway
+import kotlinx.coroutines.CompletableDeferred
 import com.ailearningos.app.ui.voice.VoiceEntry
 import com.ailearningos.app.ui.voice.VoiceLive
 import com.ailearningos.app.ui.voice.VoiceUiState
 import com.ailearningos.app.ui.voice.VoiceViewModel
+import com.ailearningos.app.ui.voice.BLANK_TRANSCRIPT_NOTICE
 import com.ailearningos.app.ui.voice.WRITTEN_ANSWER_ANNOUNCEMENT
+import com.ailearningos.app.ui.voice.WRITTEN_ANSWER_DRAFT_NOTICE
 import com.ailearningos.app.voice.AudioEngineException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
@@ -601,10 +607,10 @@ class VoiceViewModelTest {
         assertTrue(gateway.synthesizeTexts.none { it.contains("f(x)=x^2") })
     }
 
-    // ---------- 没有选项的题（简答）：不发空的合成请求，如实说明陪练交不了这种答案 ----------
+    // ---------- 没有选项的题（简答、论述）：不发空的合成请求；答案是一段文字，走 /answers ----------
 
     @Test
-    fun `question without options announces a notice instead of an empty speech and reaches waiting`() = runVoiceTest {
+    fun `question without options announces how to answer instead of an empty speech and reaches waiting`() = runVoiceTest {
         gateway = FakeVoiceGateway(
             questions = listOf(
                 voiceQuestionFixture(),
@@ -621,7 +627,8 @@ class VoiceViewModelTest {
         val value = live(model)
         assertEquals("WAITING_ANSWER", value.status)
         assertTrue(value.needsWrittenAnswer)
-        assertFalse("没有可口述或点选的答案", value.acceptsAnswer)
+        assertTrue("录音或输入文字都可以作答", value.acceptsAnswer)
+        assertFalse("没有可以口述或点选的选项", value.acceptsSpokenOption)
         assertNull("不再是播报失败", value.ttsError)
         assertTrue("没有任何一段是空文本", gateway.synthesizeTexts.none { it.isBlank() })
         assertEquals(WRITTEN_ANSWER_ANNOUNCEMENT, gateway.synthesizeTexts.last())
@@ -629,10 +636,141 @@ class VoiceViewModelTest {
             listOf("start_reading", "question_read", "options_read"),
             gateway.commands.map { it.second }.takeLast(3),
         )
+    }
 
-        model.setInputText("O(n)")
+    @Test
+    fun `typed answer on a written question is submitted as the answer text`() = runVoiceTest {
+        gateway = FakeVoiceGateway(
+            questions = listOf(voiceQuestionFixture(id = "q1").copy(type = "essay", options = emptyList())),
+        )
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+        advanceToWaiting(model)
+
+        model.setInputText("  系统集成是把多个子系统连成一个整体。 ")
         model.submitTranscript()
-        assertTrue("文字只认选项字母：不把自由文本当命令发给服务端", gateway.intents.isEmpty())
+
+        val value = live(model)
+        assertEquals("ANSWER_COMMITTED", value.status)
+        assertEquals("系统集成是把多个子系统连成一个整体。", gateway.sessions[value.sessionId]?.second?.get("q1"))
+        assertEquals(listOf("系统集成是把多个子系统连成一个整体。"), gateway.submittedTranscripts)
+        assertTrue("自由文本不当命令解析", gateway.intents.isEmpty())
+        assertEquals("提交后清空输入框", "", value.inputText)
+        assertEquals("系统集成是把多个子系统连成一个整体。", value.committedAnswer)
+    }
+
+    @Test
+    fun `recorded speech on a written question fills a draft and waits for confirmation`() = runVoiceTest {
+        gateway = FakeVoiceGateway(
+            questions = listOf(voiceQuestionFixture(id = "q1").copy(type = "essay", options = emptyList())),
+        )
+        gateway.transcribeResult = Result.success(VoiceTranscription(text = " 对数 ", confidence = 0.9, provider = "fake"))
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+        advanceToWaiting(model)
+        model.setMicGranted(true)
+
+        model.toggleRecording()
+        model.toggleRecording() // 结束录音 → 转写
+
+        // 识别可能有错：先把听到的话放进输入框，不直接记成答案
+        assertEquals("对数", live(model).inputText)
+        assertEquals(WRITTEN_ANSWER_DRAFT_NOTICE, live(model).notice)
+        assertEquals("WAITING_ANSWER", live(model).status)
+        assertTrue("确认之前不提交", gateway.submittedAnswers.isEmpty())
+
+        model.submitTranscript()
+
+        assertEquals("ANSWER_COMMITTED", live(model).status)
+        assertEquals("对数", gateway.sessions[live(model).sessionId]?.second?.get("q1"))
+    }
+
+    @Test
+    fun `mic permission read before the session finished loading is not lost`() = runVoiceTest {
+        // 真机时序：页面 LaunchedEffect 读到「系统已授权」时，会话请求还在路上
+        val gate = CompletableDeferred<Unit>()
+        val gated = object : VoiceGateway by gateway {
+            override suspend fun resume(sessionId: String): VoiceResume {
+                gate.await()
+                return gateway.resume(sessionId)
+            }
+        }
+        val model = VoiceViewModel(
+            voice = gated,
+            exam = examGateway,
+            resumeStore = voiceResumeStore,
+            capture = capture,
+            playback = playback,
+            entry = VoiceEntry.Start("functions-basics"),
+            clock = { ++nowMillis },
+        )
+        created.add(model)
+        assertEquals(VoiceUiState.Loading, model.state.value)
+
+        model.setMicGranted(true)
+        gate.complete(Unit)
+
+        assertTrue("会话加载完不能把已授权状态丢掉", live(model).micGranted)
+    }
+
+    @Test
+    fun `blank transcript on a written question says nothing was heard and keeps the field`() = runVoiceTest {
+        gateway = FakeVoiceGateway(
+            questions = listOf(voiceQuestionFixture(id = "q1").copy(type = "essay", options = emptyList())),
+        )
+        gateway.transcribeResult = Result.success(VoiceTranscription(text = "  ", confidence = 0.0, provider = "fake"))
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+        advanceToWaiting(model)
+        model.setMicGranted(true)
+        model.setInputText("之前打的草稿")
+
+        model.toggleRecording()
+        model.toggleRecording() // 结束录音 → 转写为空
+
+        val value = live(model)
+        assertEquals(BLANK_TRANSCRIPT_NOTICE, value.notice)
+        assertEquals("没识别出字就不动输入框", "之前打的草稿", value.inputText)
+        assertEquals("WAITING_ANSWER", value.status)
+        assertTrue(gateway.submittedAnswers.isEmpty())
+    }
+
+    @Test
+    fun `rejected written answer shows the server reason and keeps the draft`() = runVoiceTest {
+        gateway = FakeVoiceGateway(
+            questions = listOf(voiceQuestionFixture(id = "q1").copy(type = "essay", options = emptyList())),
+        )
+        gateway.writtenAnswerRejection = "没有听清作答内容。"
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+        advanceToWaiting(model)
+
+        model.setInputText("说得太轻")
+        model.submitTranscript()
+
+        val value = live(model)
+        assertEquals("WAITING_ANSWER", value.status)
+        assertTrue(
+            "服务端说的原因要显示出来",
+            value.clarifiedQuestion.orEmpty().contains("没有听清作答内容"),
+        )
+        assertEquals("草稿留着，方便修改后重提", "说得太轻", value.inputText)
+        assertTrue(gateway.sessions[value.sessionId]?.second?.isEmpty() == true)
+    }
+
+    @Test
+    fun `unconfirmed draft is not carried into the next question`() = runVoiceTest {
+        gateway = FakeVoiceGateway(
+            questions = listOf(
+                voiceQuestionFixture(id = "q1").copy(type = "short_answer", options = emptyList()),
+                voiceQuestionFixture(id = "q2"),
+            ),
+        )
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+        advanceToWaiting(model)
+        model.setInputText("上一题没提交的草稿")
+
+        model.sendCommand("skip") // 跳过本题 → 下一题环节（题号在 start_reading 时才推进）
+        model.sendCommand("start_reading")
+
+        assertEquals("q2", live(model).question?.id)
+        assertEquals("", live(model).inputText)
     }
 
     @Test

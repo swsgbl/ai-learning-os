@@ -324,8 +324,8 @@ private fun statusLabel(status: String): String = when (status) {
 }
 
 private fun hintFor(live: VoiceLive): String = when {
-    // 简答题没有选项：别写「口述、点选选项，或输入文字作答」——陪练交不了这种答案
-    live.needsWrittenAnswer && live.status == "WAITING_ANSWER" -> "这题需要文字作答，语音陪练只读题；可点下方「跳过本题」。"
+    // 书面作答题（没有选项）：说清楚怎么答——录音或输入文字，不是「口述选项」
+    live.needsWrittenAnswer && live.status == "WAITING_ANSWER" -> "说出你的答案（点「录音作答」），或输入文字后提交。"
     else -> when (live.status) {
         "SESSION_READY" -> "点击下方「开始读题」，按题听读作答。"
         "WAITING_ANSWER" -> "口述、点选选项，或输入文字作答。"
@@ -413,15 +413,12 @@ private fun AnswerArea(
     onRequestMic: () -> Unit,
     viewModel: VoiceViewModel,
 ) {
-    if (live.needsWrittenAnswer) {
-        // 简答题：如实说明陪练交不了这种答案，不摆一个提交后只会「没有理解」的输入框
-        SectionCard(title = "作答") {
-            Text(WRITTEN_ANSWER_HINT, style = MaterialTheme.typography.bodyMedium)
-        }
-        return
-    }
     SectionCard(title = "作答") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // 书面作答题（没有选项）：答案是一段话，录音或输入文字后提交——先说明怎么答
+            if (live.needsWrittenAnswer) {
+                Text(WRITTEN_ANSWER_HINT, style = MaterialTheme.typography.bodyMedium)
+            }
             Button(
                 onClick = {
                     if (micGranted) viewModel.toggleRecording() else onRequestMic()
@@ -449,9 +446,11 @@ private fun AnswerArea(
                 value = live.inputText,
                 onValueChange = viewModel::setInputText,
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("或输入文字，如「选 B」") },
+                placeholder = { Text(if (live.needsWrittenAnswer) "输入你的答案" else "或输入文字，如「选 B」") },
                 enabled = live.acceptsAnswer && !live.busy,
-                singleLine = true,
+                // 书面作答的答案可能有好几句：不压成一行
+                singleLine = !live.needsWrittenAnswer,
+                minLines = if (live.needsWrittenAnswer) 3 else 1,
             )
             Button(
                 onClick = viewModel::submitTranscript,
