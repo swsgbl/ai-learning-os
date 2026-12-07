@@ -350,3 +350,21 @@ healthy——**api 中断约 2–5 秒**；其余 6 个容器保持 8 小时前�
   全流程验证（`docs/evidence/app-redesign-2026-12/README.md`）。
 - drift-watch 锚点同步：旧锚点 pass=26 fail=2（`image-tag-mismatch:api`、`image-digest-mismatch:api`），
   新锚点 **pass=28 fail=0（drift=false）**。
+
+## 13. 第九次同步（2026-12-07）：web 切到 `m24-production-v1`（纸墨配色对齐 App），只重建 web
+
+#565（Web 纸墨令牌）合并后切换。
+
+| 服务 | tag | image ID | 构建时间（UTC） | 来源 |
+|---|---|---|---|---|
+| web | `aios/web:m24-production-v1` | `sha256:6bd32f08a88f48b6a53b725368ddae31c6ee54a2c36bf251bd6b06ac8642ce7d` | 2026-12-07 15:02 前后（两次构建，见下） | main `d4b36bed`（#568 合并后；内容即 #565 的 globals.css 等改动） |
+
+- **事故与修复（如实记录）**：第一次 m24 构建漏传 `--build-arg NEXT_PUBLIC_BASE_PATH=/aios`
+  （公共构建的必需参数），HTML 引用 `/_next/...`，而边缘 nginx 只代理 `/aios/...` —— 切换后约 15 分钟内
+  公共 Web 无样式（HTML 正常、CSS 404）。部署后例行真浏览器复验抓到（body 计算色 `rgb(0,0,0)`、
+  样式表 0 规则），立即用正确参数重建（另发现 Git Bash 会把 `/aios` 改写成 Windows 路径导致
+  fail-closed 校验拒绝，`MSYS_NO_PATHCONV=1` 解决）并重建容器。修复后真浏览器实测：
+  body `rgb(243,233,210)`（= 令牌 `#f3e9d2`）、样式表 200 且含纸色令牌。api 未受影响。
+- 切换前核对：容器内 CSS 含 `f3e9d2`、不含 `f6f5f1`；HTML `href="/aios/_next/..."`。
+- pin 备份 `artifacts/ops/m24-web-cutover/`；`AIOS_WEB_IMAGE_TAG` m23 → m24；只重建 web。
+- drift-watch 锚点同步：旧锚点 pass=26 fail=2（web tag/digest），新锚点 pass=28 fail=0。
