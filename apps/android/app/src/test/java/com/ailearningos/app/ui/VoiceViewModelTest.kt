@@ -15,16 +15,20 @@ import com.ailearningos.app.testutil.FakeExamResumeStore
 import com.ailearningos.app.testutil.FakeVoiceGateway
 import com.ailearningos.app.testutil.FakeVoiceResumeStore
 import com.ailearningos.app.testutil.MainDispatcherRule
+import com.ailearningos.app.testutil.examSessionFixture
+import com.ailearningos.app.testutil.voiceQuestionFixture
 import com.ailearningos.app.testutil.voiceSessionFixture
 import com.ailearningos.app.ui.voice.VoiceEntry
 import com.ailearningos.app.ui.voice.VoiceLive
 import com.ailearningos.app.ui.voice.VoiceUiState
 import com.ailearningos.app.ui.voice.VoiceViewModel
+import com.ailearningos.app.ui.voice.WRITTEN_ANSWER_ANNOUNCEMENT
 import com.ailearningos.app.voice.AudioEngineException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -500,6 +504,150 @@ class VoiceViewModelTest {
         val value = live(model)
         assertEquals("REPORT_READY", value.status)
         assertNotNull(value.error)
+    }
+
+    // ---------- 考试已结束（超时 / 交卷）：语音会话状态不随考试状态变，得看考试本身 ----------
+
+    private val expiredMessage =
+        "考试时间已到，不能再作答。已提交的答案会照常判分，可结束陪练查看本次结果。"
+
+    @Test
+    fun `resuming a session whose exam expired says so and refuses answers instead of a dead end`() = runVoiceTest {
+        gateway.sessions["vs-old"] = voiceSessionFixture(sessionId = "vs-old", status = "WAITING_ANSWER") to linkedMapOf()
+        voiceResumeStore.seed(VoiceResumeSlot("vs-old", "exam-fixture-0001"))
+        examGateway.session = examSessionFixture(status = "expired")
+
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+
+        val value = live(model)
+        assertEquals("vs-old", value.sessionId) // 仍续接：已提交的答案还在，不另开一场
+        assertTrue(examGateway.startExamCalls.isEmpty())
+        assertEquals(expiredMessage, value.examClosed)
+        assertFalse("考试已结束就不能再作答", value.acceptsAnswer)
+
+        model.chooseOption("B")
+        assertTrue("不把答案发给服务端", gateway.commands.none { it.second == "answer_proposed" })
+
+        model.sendCommand("end") // 唯一有意义的动作：结束陪练去看结果
+        assertEquals("REPORT_READY", live(model).status)
+    }
+
+    @Test
+    fun `resuming into an expired exam does not read the question aloud`() = runVoiceTest {
+        gateway.sessions["vs-old"] = voiceSessionFixture(sessionId = "vs-old", status = "READING_QUESTION") to linkedMapOf()
+        voiceResumeStore.seed(VoiceResumeSlot("vs-old", "exam-fixture-0001"))
+        examGateway.session = examSessionFixture(status = "expired")
+
+        newViewModel(VoiceEntry.Start("functions-basics"))
+
+        assertTrue(playback.played.isEmpty() && playback.streamed.isEmpty())
+        assertTrue(gateway.synthesizeTexts.isEmpty())
+        assertTrue(gateway.commands.none { it.second == "question_read" })
+    }
+
+    @Test
+    fun `submitted exam gets its own wording`() = runVoiceTest {
+        gateway.sessions["vs-old"] = voiceSessionFixture(sessionId = "vs-old", status = "WAITING_ANSWER") to linkedMapOf()
+        voiceResumeStore.seed(VoiceResumeSlot("vs-old", "exam-fixture-0001"))
+        examGateway.session = examSessionFixture(status = "submitted")
+
+        val value = live(newViewModel(VoiceEntry.Start("functions-basics")))
+
+        assertEquals("这场考试已交卷，不能再作答。可结束陪练查看本次结果。", value.examClosed)
+    }
+
+    @Test
+    fun `unknown exam status does not invent a closure and does not block the session`() = runVoiceTest {
+        gateway.sessions["vs-old"] = voiceSessionFixture(sessionId = "vs-old", status = "WAITING_ANSWER") to linkedMapOf()
+        voiceResumeStore.seed(VoiceResumeSlot("vs-old", "exam-fixture-0001"))
+        examGateway.failNextExam = AppError(AppErrorKind.NETWORK)
+
+        val value = live(newViewModel(VoiceEntry.Start("functions-basics")))
+
+        assertNull("查不到考试状态就不下结论", value.examClosed)
+        assertTrue(value.acceptsAnswer)
+    }
+
+    @Test
+    fun `command conflict on an expired exam explains the real cause next to the server error`() = runVoiceTest {
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+        advanceToWaiting(model)
+        examGateway.session = examGateway.session.copy(status = "expired")
+
+        model.sendCommand("commit_confirmed") // 服务端 409 → 对齐 + 提示
+
+        val value = live(model)
+        assertEquals("WAITING_ANSWER", value.status)
+        assertNotNull(value.error)
+        assertEquals(expiredMessage, value.examClosed)
+        assertFalse(value.acceptsAnswer)
+    }
+
+    @Test
+    fun `exam expiring before the next question is caught when that question loads`() = runVoiceTest {
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+        advanceToWaiting(model)
+        model.chooseOption("B")
+        model.sendCommand("commit_confirmed")
+        examGateway.session = examGateway.session.copy(status = "expired")
+
+        model.sendCommand("start_reading")
+
+        val value = live(model)
+        assertEquals("q2", value.question?.id)
+        assertEquals(expiredMessage, value.examClosed)
+        // 命令止于「读下一题」：没有再发 question_read，也没有为这道题合成语音
+        assertEquals("start_reading", gateway.commands.last().second)
+        assertTrue(gateway.synthesizeTexts.none { it.contains("f(x)=x^2") })
+    }
+
+    // ---------- 没有选项的题（简答）：不发空的合成请求，如实说明陪练交不了这种答案 ----------
+
+    @Test
+    fun `question without options announces a notice instead of an empty speech and reaches waiting`() = runVoiceTest {
+        gateway = FakeVoiceGateway(
+            questions = listOf(
+                voiceQuestionFixture(),
+                voiceQuestionFixture(id = "q2").copy(type = "short_answer", options = emptyList()),
+            ),
+        )
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+        advanceToWaiting(model)
+        model.chooseOption("B")
+        model.sendCommand("commit_confirmed")
+
+        model.sendCommand("start_reading")
+
+        val value = live(model)
+        assertEquals("WAITING_ANSWER", value.status)
+        assertTrue(value.needsWrittenAnswer)
+        assertFalse("没有可口述或点选的答案", value.acceptsAnswer)
+        assertNull("不再是播报失败", value.ttsError)
+        assertTrue("没有任何一段是空文本", gateway.synthesizeTexts.none { it.isBlank() })
+        assertEquals(WRITTEN_ANSWER_ANNOUNCEMENT, gateway.synthesizeTexts.last())
+        assertEquals(
+            listOf("start_reading", "question_read", "options_read"),
+            gateway.commands.map { it.second }.takeLast(3),
+        )
+
+        model.setInputText("O(n)")
+        model.submitTranscript()
+        assertTrue("文字只认选项字母：不把自由文本当命令发给服务端", gateway.intents.isEmpty())
+    }
+
+    @Test
+    fun `skipping a failed announcement clears the stale failure once the state moves on`() = runVoiceTest {
+        gateway.synthesizeResult = Result.failure(AppError(AppErrorKind.SERVER))
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+        model.sendCommand("start_reading")
+        model.sendCommand("question_read") // 跳过题干播报
+        assertEquals("READING_OPTIONS", live(model).status)
+        assertNotNull(live(model).ttsError)
+
+        model.sendCommand("options_read") // 跳过选项播报
+
+        assertEquals("WAITING_ANSWER", live(model).status)
+        assertNull("状态推进后不再挂着上一段的「播报失败」", live(model).ttsError)
     }
 
     // ---------- 错误对齐与播报控制 ----------

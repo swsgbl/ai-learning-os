@@ -196,7 +196,7 @@ private fun SessionBody(
             )
         }
         item { StatusCard(live) }
-        if (live.restored) {
+        if (live.restored && live.examClosed == null) { // 考试已结束时不该再说「从当前题继续」
             item {
                 NoticeCard(text = "已按服务端状态恢复，从当前题继续。", onDismiss = viewModel::dismissRestored)
             }
@@ -247,7 +247,7 @@ private fun SessionBody(
             }
         }
         item { PlaybackControls(live, viewModel) }
-        if (!live.isReportReady) {
+        if (!live.isReportReady && live.examClosed == null) {
             item { AnswerArea(live, micGranted, onRequestMic, viewModel) }
         }
         item { AdvanceControls(live, viewModel) }
@@ -269,7 +269,9 @@ private fun Header(onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
 
 @Composable
 private fun StatusCard(live: VoiceLive) {
-    SectionCard(title = statusLabel(live.status)) {
+    // 结束陪练之后回到正常的「全卷完成 / 生成报告」，不再停留在「考试已结束」
+    val closed = live.examClosed.takeIf { !live.isReportReady }
+    SectionCard(title = if (closed != null) "考试已结束" else statusLabel(live.status)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (live.busy || live.transcribing) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -293,8 +295,16 @@ private fun StatusCard(live: VoiceLive) {
                         fontWeight = FontWeight.Medium,
                     )
                 }
-                if (!live.playing && !live.paused && !live.recording && !live.transcribing && live.committedAnswer == null) {
-                    Text(hintFor(live.status), style = MaterialTheme.typography.bodySmall, color = Subtle)
+                if (closed != null) {
+                    // 考试超时或已交卷：说清原因和下一步，别让人对着不能作答的题反复试
+                    Text(
+                        closed,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Medium,
+                    )
+                } else if (!live.playing && !live.paused && !live.recording && !live.transcribing && live.committedAnswer == null) {
+                    Text(hintFor(live), style = MaterialTheme.typography.bodySmall, color = Subtle)
                 }
             }
         }
@@ -313,14 +323,18 @@ private fun statusLabel(status: String): String = when (status) {
     else -> "进行中"
 }
 
-private fun hintFor(status: String): String = when (status) {
-    "SESSION_READY" -> "点击下方「开始读题」，按题听读作答。"
-    "WAITING_ANSWER" -> "口述、点选选项，或输入文字作答。"
-    "CLARIFYING" -> "直接点选项，或更明确地说出选项字母。"
-    "ANSWER_COMMITTED" -> "可改答案，或确认后进入下一题。"
-    "NEXT_QUESTION" -> "读下一题，或完成全卷生成报告。"
-    "REPORT_READY" -> "点击下方「生成报告」查看本次结果。"
-    else -> ""
+private fun hintFor(live: VoiceLive): String = when {
+    // 简答题没有选项：别写「口述、点选选项，或输入文字作答」——陪练交不了这种答案
+    live.needsWrittenAnswer && live.status == "WAITING_ANSWER" -> "这题需要文字作答，语音陪练只读题；可点下方「跳过本题」。"
+    else -> when (live.status) {
+        "SESSION_READY" -> "点击下方「开始读题」，按题听读作答。"
+        "WAITING_ANSWER" -> "口述、点选选项，或输入文字作答。"
+        "CLARIFYING" -> "直接点选项，或更明确地说出选项字母。"
+        "ANSWER_COMMITTED" -> "可改答案，或确认后进入下一题。"
+        "NEXT_QUESTION" -> "读下一题，或完成全卷生成报告。"
+        "REPORT_READY" -> "点击下方「生成报告」查看本次结果。"
+        else -> ""
+    }
 }
 
 @Composable
@@ -399,6 +413,13 @@ private fun AnswerArea(
     onRequestMic: () -> Unit,
     viewModel: VoiceViewModel,
 ) {
+    if (live.needsWrittenAnswer) {
+        // 简答题：如实说明陪练交不了这种答案，不摆一个提交后只会「没有理解」的输入框
+        SectionCard(title = "作答") {
+            Text(WRITTEN_ANSWER_HINT, style = MaterialTheme.typography.bodyMedium)
+        }
+        return
+    }
     SectionCard(title = "作答") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
@@ -444,6 +465,15 @@ private fun AnswerArea(
 @Composable
 private fun AdvanceControls(live: VoiceLive, viewModel: VoiceViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (live.examClosed != null && !live.isReportReady) {
+            // 考试已结束：只剩一件有意义的事——结束陪练去看结果（已提交的答案照常判分）
+            Button(
+                onClick = { viewModel.sendCommand("end") },
+                enabled = !live.busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("结束陪练，查看结果") }
+            return
+        }
         when {
             live.status == "SESSION_READY" -> Button(
                 onClick = { viewModel.sendCommand("start_reading") },
