@@ -306,3 +306,25 @@ healthy——**api 中断约 2–5 秒**；其余 6 个容器保持 8 小时前�
 - 口述作答的修复**没有在现网上实测**：仓库的验证账号在生产上没有可用试卷（生产不像测试库有 seed 卷，试卷是用户
   自己生成的），要试就得在生产库里生成一场考试。这项修复的依据是路由级测试（内存库，15 个）、全量测试，
   以及「镜像里的文件与合并提交逐个一致」。
+
+## 11. 第七次同步（2026-12-07）：api 切到 `m28-production-v1`（书面作答 + 学习页 500 修复），只重建 api
+
+#560 修的是三件事（`docs/evidence/voice-written-answer-2026-12/README.md`）：论述/简答题可以语音作答、
+同一份试卷对应多个课程草稿时学习页不再 500；以及 App 端「麦克风授权后第二次进页面录不了音」。合并后当天切换。
+
+| 服务 | tag | image ID | 构建时间（UTC） | 来源 |
+|---|---|---|---|---|
+| api | `aios/api:m28-production-v1` | `sha256:f2edb7514a8f5b1b1fd7e00a99832bc8dff55d0daa8d851e5fc965fca54ab47f` | 2026-12-07 09:58:02 | main `5740d1b7`（#560 合并提交；镜像标签 `org.opencontainers.image.revision` = `5740d1b74a31…`、`/api/v1/version` → `5740d1b`（本机与公网入口一致）、运行中容器的 tag 与 digest 三处一致） |
+
+- api 相对 `m27`（`81ea2645`）多出的合并：#558（上一批锚点）、#559（v0.5.5 发版证据，只动文档）、
+  #560（`domain/answer_normalizer.py`、`api/routes/study.py`、Android 与测试）。compose 没有变。web 锚点不变。
+- 切换前的核对：镜像从一个干净的独立检出（`5740d1b7`）构建；镜像里 `services/api/app` 的 200 个文件按 git blob id
+  与该提交逐个比对一致；用这个镜像起一次性容器跑 `tools/voice/smoke_local_voice.py`（真实引擎）一轮全过
+  （`asr=PASS tts=PASS tts_stream=PASS`，整段与流式的听写都与输入逐字一致）；恢复预检 `verdict: healthy`。
+- 切换：pin 先备份到 `artifacts/ops/m28-production-cutover/`；`AIOS_IMAGE_TAG` m27 → m28；只重建 api，
+  18:00:12–18:00:14（+08:00）完成，`/health` 本机与公网都是 200。
+- 朗读内容（公网入口，在 m28 上实测）：流式 5.12 s、谱平坦度 0.0038、样本乱跳占比 0.017%、ASR 听写与输入一致。
+- **没有做的**：修复的行为本身没有在现网实测（验证账号在生产上没有试卷，不在生产库里造数据）；依据是路由级测试、
+  全量测试、镜像文件比对，以及一次性实例上的模拟器流程（见该切片证据文档）。
+- drift-watch 锚点同步：旧锚点 pass=26 fail=2（`image-tag-mismatch:api`、`image-digest-mismatch:api`），
+  新锚点 **pass=28 fail=0（drift=false）**。
