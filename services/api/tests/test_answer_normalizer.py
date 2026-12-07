@@ -139,6 +139,54 @@ def test_normalizer_is_deterministic() -> None:
         assert normalize_answer(_tf(), **kwargs) == normalize_answer(_tf(), **kwargs)
 
 
+def _tf_with_options() -> Question:
+    """seed 卷里判断题的样子：选项键是 T / F，不是 A / B。"""
+    return Question(
+        id="q_tf",
+        type="tf",
+        stem="判断题",
+        options=(Option("T", "正确"), Option("F", "错误")),
+        answer="T",
+        explanation="",
+        angles=__import__("app.domain.models", fromlist=["Angles"]).Angles(
+            concept="c", method="m", mistake="k", variant="v"
+        ),
+        knowledge=("k",),
+    )
+
+
+def test_true_false_slots_map_to_the_option_key() -> None:
+    """「第一个」取该位置上的选项键（T），不再按 A 起算；「选 A」在判断题上不是选项。"""
+    assert normalize_answer(_tf_with_options(), ordinal=1, transcript="我选第一个").answer == "T"
+    assert normalize_answer(_tf_with_options(), ordinal=2, transcript="我改成第二个").answer == "F"
+    assert normalize_answer(_tf_with_options(), letter="F", transcript="选 F").answer == "F"
+    not_an_option = normalize_answer(_tf_with_options(), letter="A", transcript="选 A")
+    assert not not_an_option.is_valid and "判断" in not_an_option.reason
+
+
+@pytest.mark.parametrize(
+    ("transcript", "expected"),
+    [
+        ("对", "T"),
+        ("正确", "T"),
+        ("我觉得是对的", "T"),
+        ("不对", "F"),  # 否定优先：以前先匹配到「对」，记成 T
+        ("不正确", "F"),
+        ("这个说法不对", "F"),
+        ("错误", "F"),
+        ("是错的", "F"),
+    ],
+)
+def test_true_false_negation_means_false(transcript: str, expected: str) -> None:
+    assert normalize_answer(_tf(), transcript=transcript).answer == expected
+
+
+def test_mcq_ordinal_takes_the_option_at_that_position() -> None:
+    """序号取该位置上的键，不假设键是 A 起的字母。"""
+    result = normalize_answer(_mcq(options=("1", "2", "3")), ordinal=2, transcript="第二个")
+    assert result.is_valid and result.answer == "2"
+
+
 # ---------- API：/answers 端到端 ----------
 
 

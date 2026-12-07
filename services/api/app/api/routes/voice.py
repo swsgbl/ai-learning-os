@@ -16,6 +16,7 @@ import hashlib
 import logging
 import re
 import time
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
@@ -25,9 +26,10 @@ from app.api.routes.ai_providers import resolve_provider_key
 from app.api.routes.auth import current_owner_id
 from app.core.config import get_settings
 from app.domain import voice_session_fsm as fsm
-from app.domain.answer_normalizer import normalize_answer
-from app.domain.intent_parser import INTENT_UNKNOWN, ordinal_to_letter, parse
-from app.domain.models import ExamStatus
+from app.domain.answer_normalizer import judgement_from_text, normalize_answer
+from app.domain.grading import normalize_type
+from app.domain.intent_parser import INTENT_CHOOSE, INTENT_UNKNOWN, ParsedIntent, parse
+from app.domain.models import ExamStatus, Question
 from app.domain.report import build_report
 from app.domain.voice_report import build_voice_report
 from app.domain.voice_tokens import (
@@ -827,6 +829,23 @@ class VoiceIntentOut(BaseModel):
     clarified_question: str | None = None
 
 
+#: 转写里可能带着判断题的对错说法（「对」「不对」「正确」）；只用来决定要不要去取当前题
+_JUDGEMENT_HINT_RE = re.compile(r"对|错|正确|true|false|yes|no|^(?:是|否|t|f|y|n)$", re.IGNORECASE)
+
+
+async def _current_question(request: Request, view: dict[str, Any]) -> Question | None:
+    """语音会话当前题（question_index 指向的那道）；越界返回 None。"""
+    _, paper = await _load_paper(request, view["exam_id"])
+    questions = list(paper.questions)
+    index = view["question_index"]
+    return questions[index] if index < len(questions) else None
+
+
+def _accepts_spoken_option(question: Question) -> bool:
+    """这道题能不能用「说选项」来答：单选与判断题能；简答、论述不从这里收（转写里混着「答案是…」）。"""
+    return normalize_type(question.type) in {"mcq", "true_false"}
+
+
 @router.post("/sessions/{session_id}/intents", response_model=VoiceIntentOut)
 async def apply_voice_intent(
     session_id: str, payload: VoiceIntentRequest, request: Request
@@ -849,7 +868,28 @@ async def apply_voice_intent(
     parsed = parse(payload.transcript)
     command = parsed.fsm_command
     await _record_trace(request, stage="intent", duration_ms=int((time.monotonic() - t0) * 1000), session_id=session_id, exam_id=view["exam_id"])
-    if parsed.intent == INTENT_UNKNOWN or command is None:
+
+    # 判断题直接说「对」「错」：解析器抽不出槽位（归 unknown），但这是判断题最自然的答法，
+    # /answers 一直认。只对判断题、且转写里确实有对错说法时才当作作答。
+    question: Question | None = None
+    if command == fsm.EV_ANSWER_PROPOSED or (
+        parsed.intent == INTENT_UNKNOWN and _JUDGEMENT_HINT_RE.search(payload.transcript)
+    ):
+        try:
+            question = await _current_question(request, view)
+        except HTTPException:
+            if command == fsm.EV_ANSWER_PROPOSED:
+                raise
+            question = None  # 只是来看看是不是判断题：取不到题就照旧按「没听懂」返回
+    if (
+        parsed.intent == INTENT_UNKNOWN
+        and question is not None
+        and normalize_type(question.type) == "true_false"
+        and judgement_from_text(payload.transcript) is not None
+    ):
+        parsed = ParsedIntent(INTENT_CHOOSE, None, None, False, payload.transcript)
+        command = parsed.fsm_command
+    if command is None:
         return VoiceIntentOut(
             transcript=payload.transcript,
             intent=parsed.intent,
@@ -865,28 +905,29 @@ async def apply_voice_intent(
     ambiguous = parsed.ambiguous
     clarified_question: str | None = None
 
-    if command == "answer_proposed":
-        _, paper = await _load_paper(request, view["exam_id"])
-        questions = list(paper.questions)
-        index = view["question_index"]
-        if index >= len(questions):
+    if command == fsm.EV_ANSWER_PROPOSED:
+        question = question or await _current_question(request, view)
+        if question is None:
             raise HTTPException(status_code=409, detail="当前题索引越界")
-        question_id = questions[index].id
-        letter = parsed.letter
-        if letter is None and parsed.ordinal is not None:
-            option_count = len(getattr(questions[index], "options", []) or [])
-            letter = ordinal_to_letter(parsed.ordinal, option_count) if option_count else None
-            if letter is None:
-                ambiguous = True  # 序号超界 → 澄清，不猜答案
-        if letter is not None:
-            answer = letter
+        question_id = question.id
+        # 口述的选项必须落在这道题的选项上（与 /answers 同一处规范化）：「选 E」在 A–D 的题上、
+        # 判断题说「选 A」，都澄清而不是记下来。没有选项的题（简答 / 论述）不从这条路作答。
+        normalized = normalize_answer(
+            question,
+            letter=parsed.letter,
+            ordinal=parsed.ordinal,
+            transcript=payload.transcript,
+            intent=parsed.intent,
+        )
+        accepts = _accepts_spoken_option(question)
+        if accepts and normalized.is_valid:
+            answer = normalized.answer
         else:
-            # 无法从槽位得到明确选项 → 澄清（含糊答案不落库）
+            # 落不到这道题的选项上 → 澄清（含糊答案不落库）；能说清原因就说清
             ambiguous = True
-        if ambiguous:
             command = fsm.EV_ANSWER_CLARIFY
             answer = payload.transcript  # 满足命令校验；澄清分支不落库答案
-            clarified_question = "没有听清，请再说一遍具体选项。"
+            clarified_question = normalized.reason if accepts else None
 
     command_out = await apply_voice_command(
         session_id,
