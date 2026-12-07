@@ -328,3 +328,25 @@ healthy——**api 中断约 2–5 秒**；其余 6 个容器保持 8 小时前�
   全量测试、镜像文件比对，以及一次性实例上的模拟器流程（见该切片证据文档）。
 - drift-watch 锚点同步：旧锚点 pass=26 fail=2（`image-tag-mismatch:api`、`image-digest-mismatch:api`），
   新锚点 **pass=28 fail=0（drift=false）**。
+
+## 12. 第八次同步（2026-12-07）：api 切到 `m29-production-v1`（App 学习优先改版的服务端部分），只重建 api
+
+#564（App 改版 + AI 讲师）合并（main `85c3a26d`）后切换。服务端新增 `GET /papers/{id}/lecture` 讲稿接口、
+`PaperOut.is_course` 课程标记，修复 materialize 从未回写 `materialized_paper_id` 与模板讲稿念 JSON。
+
+| 服务 | tag | image ID | 构建时间（UTC） | 来源 |
+|---|---|---|---|---|
+| api | `aios/api:m29-production-v1` | `sha256:32c2dafdb5a353d6a4ad9604a86f5fc9628b1dd0f765463546fcbfb92178ede8` | 2026-12-07 14:13:10 | main `85c3a26d`（#564 合并提交；镜像标签 `org.opencontainers.image.revision` = `85c3a26d…`、`/api/v1/version` → `85c3a26`（本机与公网入口一致）） |
+
+- 切换前核对：镜像从 main 检出构建（`--build-arg GIT_SHA` 打入 `AIOS_GIT_COMMIT`）；相对 m28 改动的 6 个
+  `services/api/app` 文件与合并提交逐个一致；一次性容器（临时 SQLite + 合成 secret）`/health` 200、
+  `/api/v1/version` = `85c3a26`、`GET /papers/{id}/lecture` 无凭据 401（路由注册在案）。Docker CI（同提交）
+  compose build + healthy + smoke 通过。
+- 切换：pin 备份到 `artifacts/ops/m29-production-cutover/`；`AIOS_IMAGE_TAG` m28 → m29；只重建 api，
+  22:16:39–22:16:41（+08:00）完成，`/health` 本机与公网都是 200；`/api/v1/meta/latest-app` 仍是 0.5.6 / 22
+  （等 App 0.6.0 发版后再指向）。
+- **没有做的**：讲稿接口没有在现网实测（验证账号在生产没有课程试卷，不在生产库造数据）；依据是路由级测试
+  （`test_paper_lecture.py` 等）、全量 pytest 6965 过、镜像文件比对与一次性容器冒烟，以及真机对一次性实例的
+  全流程验证（`docs/evidence/app-redesign-2026-12/README.md`）。
+- drift-watch 锚点同步：旧锚点 pass=26 fail=2（`image-tag-mismatch:api`、`image-digest-mismatch:api`），
+  新锚点 **pass=28 fail=0（drift=false）**。
