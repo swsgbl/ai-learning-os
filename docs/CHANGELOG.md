@@ -1,3 +1,18 @@
+## 发布 —— v0.5.6 已上线（GitHub Release + ndtool.cn），现网「最新版本」已指向它
+
+- **构建与签名**：发布 PR #562 六项检查全绿后合并；标签 `v0.5.6` → 工作流签名发布成功；
+  `ai-learning-os-0.5.6-release-signed.apk`（versionCode 22），v2+v3 签名，证书与 v0.5.4 / v0.5.5 相同（覆盖安装成立）。
+- **分发**：已上线 `https://ndtool.cn/android/`（本地与 VPS 两端 sha256 一致）；现网 `/api/v1/meta/latest-app` 为 0.5.6 / 22，
+  只重建 api（中断约 4 秒，镜像仍是 `m28-production-v1`）；之后 drift-watch pass=28 fail=0。
+- **回退地址改指 GitHub**：AtomGit 上一直没传上去资产，0.5.5 的回退地址是 404；0.5.6 的回退地址指向 GitHub Release 的
+  同一份资产（匿名可下载）。国内镜像补上之后再换回。
+- **虚拟机验证**（不是真机门禁，门禁工具按设计拒绝模拟器）：0.5.5 上「检查更新 → 发现 0.5.6 → 后台下载并校验 →
+  系统安装」走通；装上去的包拉回来重算 sha256 与资产相同；服务器地址保留、0 次崩溃、0 次 ANR；再查为「已是最新版本」。
+- **顺带看到**：未登录时「API 状态」页露出服务端原始报错 `Missing bearer token`（功能正常，是不该给用户看的内部信息），
+  改版的「我的」页一并处理。
+- **没有做的**：真机门禁（手机未连接）；扬声器声音以人耳为准。
+- 证据：`docs/evidence/android-v0.5.6-release-2026-12/README.md`。
+
 ## 生产 —— api 切到 `m28-production-v1`（书面作答 + 学习页 500 修复上线）
 
 - **api 切到 `m28-production-v1`**（main `5740d1b7`，#560 合并提交；镜像内 `services/api/app` 200 个文件与提交逐个比对
