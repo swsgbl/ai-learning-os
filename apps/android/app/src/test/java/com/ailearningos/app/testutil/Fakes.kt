@@ -856,6 +856,12 @@ class FakeVoiceGateway(
 
     val submittedAnswers = mutableListOf<String>()
 
+    /** /answers 收到的转写文本（按调用顺序） */
+    val submittedTranscripts = mutableListOf<String>()
+
+    /** 非空 = 书面作答题一律不收，并把它当原因返回（模拟服务端澄清） */
+    var writtenAnswerRejection: String? = null
+
     val traces = mutableListOf<Triple<String, Long, String?>>()
 
     val synthesizeTexts = mutableListOf<String>()
@@ -997,9 +1003,38 @@ class FakeVoiceGateway(
         eventId: String,
     ): VoiceAnswerResult {
         submittedAnswers.add(eventId)
+        submittedTranscripts.add(transcript)
         val record = sessions[sessionId] ?: throw AppError(AppErrorKind.NOT_FOUND)
         val (session, _) = record
         val question = questions[session.questionIndex]
+        // 与服务端 normalize_answer 同口径：没有选项的题（简答 / 论述）把整段转写当答案；空白不收
+        if (question.options.isEmpty()) {
+            val text = transcript.trim()
+            val rejection = writtenAnswerRejection ?: if (text.isEmpty()) "没有听清作答内容。" else null
+            if (rejection != null) {
+                return VoiceAnswerResult(
+                    eventId = eventId,
+                    idempotent = false,
+                    accepted = false,
+                    normalizedAnswer = null,
+                    intent = "choose",
+                    questionId = question.id,
+                    session = session,
+                    clarifiedQuestion = rejection,
+                )
+            }
+            val out = command(sessionId, "answer_proposed", question.id, text)
+            return VoiceAnswerResult(
+                eventId = eventId,
+                idempotent = false,
+                accepted = true,
+                normalizedAnswer = text,
+                intent = "choose",
+                questionId = question.id,
+                session = out.session,
+                clarifiedQuestion = null,
+            )
+        }
         val letter = Regex("选\\s*([A-Z])").find(transcript)?.groupValues?.get(1)
         return if (letter == null) {
             VoiceAnswerResult(
