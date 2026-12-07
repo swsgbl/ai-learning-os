@@ -19,10 +19,14 @@ import com.ailearningos.app.testutil.MainDispatcherRule
 import com.ailearningos.app.testutil.examSessionFixture
 import com.ailearningos.app.testutil.voiceQuestionFixture
 import com.ailearningos.app.testutil.voiceSessionFixture
+import com.ailearningos.app.data.model.VoiceResume
+import com.ailearningos.app.data.VoiceGateway
+import kotlinx.coroutines.CompletableDeferred
 import com.ailearningos.app.ui.voice.VoiceEntry
 import com.ailearningos.app.ui.voice.VoiceLive
 import com.ailearningos.app.ui.voice.VoiceUiState
 import com.ailearningos.app.ui.voice.VoiceViewModel
+import com.ailearningos.app.ui.voice.BLANK_TRANSCRIPT_NOTICE
 import com.ailearningos.app.ui.voice.WRITTEN_ANSWER_ANNOUNCEMENT
 import com.ailearningos.app.ui.voice.WRITTEN_ANSWER_DRAFT_NOTICE
 import com.ailearningos.app.voice.AudioEngineException
@@ -677,6 +681,55 @@ class VoiceViewModelTest {
 
         assertEquals("ANSWER_COMMITTED", live(model).status)
         assertEquals("对数", gateway.sessions[live(model).sessionId]?.second?.get("q1"))
+    }
+
+    @Test
+    fun `mic permission read before the session finished loading is not lost`() = runVoiceTest {
+        // 真机时序：页面 LaunchedEffect 读到「系统已授权」时，会话请求还在路上
+        val gate = CompletableDeferred<Unit>()
+        val gated = object : VoiceGateway by gateway {
+            override suspend fun resume(sessionId: String): VoiceResume {
+                gate.await()
+                return gateway.resume(sessionId)
+            }
+        }
+        val model = VoiceViewModel(
+            voice = gated,
+            exam = examGateway,
+            resumeStore = voiceResumeStore,
+            capture = capture,
+            playback = playback,
+            entry = VoiceEntry.Start("functions-basics"),
+            clock = { ++nowMillis },
+        )
+        created.add(model)
+        assertEquals(VoiceUiState.Loading, model.state.value)
+
+        model.setMicGranted(true)
+        gate.complete(Unit)
+
+        assertTrue("会话加载完不能把已授权状态丢掉", live(model).micGranted)
+    }
+
+    @Test
+    fun `blank transcript on a written question says nothing was heard and keeps the field`() = runVoiceTest {
+        gateway = FakeVoiceGateway(
+            questions = listOf(voiceQuestionFixture(id = "q1").copy(type = "essay", options = emptyList())),
+        )
+        gateway.transcribeResult = Result.success(VoiceTranscription(text = "  ", confidence = 0.0, provider = "fake"))
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+        advanceToWaiting(model)
+        model.setMicGranted(true)
+        model.setInputText("之前打的草稿")
+
+        model.toggleRecording()
+        model.toggleRecording() // 结束录音 → 转写为空
+
+        val value = live(model)
+        assertEquals(BLANK_TRANSCRIPT_NOTICE, value.notice)
+        assertEquals("没识别出字就不动输入框", "之前打的草稿", value.inputText)
+        assertEquals("WAITING_ANSWER", value.status)
+        assertTrue(gateway.submittedAnswers.isEmpty())
     }
 
     @Test

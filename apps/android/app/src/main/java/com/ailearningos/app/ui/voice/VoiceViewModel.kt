@@ -88,6 +88,10 @@ internal const val WRITTEN_ANSWER_HINT =
 internal const val WRITTEN_ANSWER_DRAFT_NOTICE =
     "听到的是上面这句话。确认无误请点「提交作答」；不对可以重新录音，或直接修改文字。"
 
+/** 录音里没有识别出任何字（没出声、太轻或识别失败）：如实说没听清，不摆出「听到的是上面这句话」 */
+internal const val BLANK_TRANSCRIPT_NOTICE =
+    "没有听清。请靠近麦克风再说一次，或直接输入文字。"
+
 /** 考试已不能作答时的一句话；仍可作答返回 null */
 internal fun examClosedMessage(session: ExamSession): String? = when {
     session.isActive -> null
@@ -159,6 +163,13 @@ class VoiceViewModel(
 
     /** 已自动播报过的 (状态:题号)，防止 resume 对齐/命令自环重复开播 */
     private var announcedKey: String? = null
+
+    /**
+     * 麦克风权限记在 VM 上而不是只放在会话快照里：页面一进入就会读系统授权并写进来，
+     * 那时会话往往还在加载（Live 还不存在），只写快照会丢——之后每次进入都录不了音
+     * （模拟器实测：已授权后重新进入，点「录音作答」提示未授权且不弹系统弹窗）。
+     */
+    private var micGranted: Boolean = false
 
     private var beginJob: Job? = null
     private var commandJob: Job? = null
@@ -279,7 +290,7 @@ class VoiceViewModel(
                 question = resumed.question,
                 committedAnswer = resumed.committedAnswer,
                 restored = restored,
-                micGranted = currentLive()?.micGranted ?: false,
+                micGranted = micGranted,
             ),
         )
         if (restored) refreshExamClosure() // 续接的会话可能挂在早已超时/交卷的考试上
@@ -648,6 +659,7 @@ class VoiceViewModel(
     // ---------- 录音（真实 ASR 代理：采集 WAV → 服务端转写 → intents） ----------
 
     fun setMicGranted(granted: Boolean) {
+        micGranted = granted
         updateLive { it.copy(micGranted = granted) }
     }
 
@@ -685,8 +697,16 @@ class VoiceViewModel(
                 val transcription = voice.transcribe(wav)
                 reportTraceBestEffort(stage = "asr", durationMillis = clock() - started)
                 if (currentLive()?.needsWrittenAnswer == true) {
-                    // 书面作答题：识别可能有错，先把听到的话放进输入框，等人确认后再提交（不直接记成答案）
-                    updateLive { it.copy(inputText = transcription.text.trim(), notice = WRITTEN_ANSWER_DRAFT_NOTICE) }
+                    // 书面作答题：识别可能有错，先把听到的话放进输入框，等人确认后再提交（不直接记成答案）。
+                    // 一个字都没识别出来时输入框保持原样，如实提示没听清（模拟器虚拟麦克风实测：静音转写为空）
+                    val heard = transcription.text.trim()
+                    updateLive {
+                        if (heard.isEmpty()) {
+                            it.copy(notice = BLANK_TRANSCRIPT_NOTICE)
+                        } else {
+                            it.copy(inputText = heard, notice = WRITTEN_ANSWER_DRAFT_NOTICE)
+                        }
+                    }
                 } else {
                     applyTranscript(transcription.text)
                 }
