@@ -1,42 +1,42 @@
 @import "tailwindcss";
 
 /*
- * M11-01 视觉系统：porcelain / ink / deep teal / amber。
- * 从米色纸感升级为清爽瓷白底 + 墨色文字 + 深青主色 + 琥珀信号；
- * 克制、可扫描、可访问——颜色只做语义，动效只做状态反馈。
+ * 「砚席」纸墨视觉系统：与 Android 同一套语义令牌（apps/android …/ui/theme/Color.kt 的 PaperPalette）。
+ * 页面是偏黄的宣纸底，卡片是压在上面的浅色纸页，文字用暖墨色；主色仍是深青（墨绿），
+ * 朱砂/琥珀只做信号。克制、可扫描、可访问——颜色只做语义，动效只做状态反馈。
  */
 @theme {
-  /* 底与面：porcelain */
-  --color-bg: #f6f5f1;
-  --color-paper: #fffefb;
-  --color-surface: #fffefb;
-  --color-surface-2: #ecebe4;
-  --color-surface-3: #e2e0d7;
+  /* 底与面：宣纸与纸页（原 porcelain 瓷白已弃用，用户要求古典偏黄纸底） */
+  --color-bg: #f3e9d2;
+  --color-paper: #fbf5e6;
+  --color-surface: #fbf5e6;
+  --color-surface-2: #ebdfc2;
+  --color-surface-3: #e0d2ae;
 
-  /* 墨与灰阶 */
-  --color-ink: #191f1e;
-  --color-ink-soft: #3a4341;
-  --color-muted: #5b6663;
-  --color-subtle: #8d958f;
+  /* 暖墨与灰阶 */
+  --color-ink: #2b2622;
+  --color-ink-soft: #4a423a;
+  --color-muted: #6e6456;
+  --color-subtle: #8a7e6c;
 
-  /* 主色：deep teal */
+  /* 主色：墨青（与 Android 一致） */
   --color-accent: #0d5b55;
   --color-accent-strong: #094742;
-  --color-accent-fg: #f2f7f6;
-  --color-accent-soft: #ddeae7;
+  --color-accent-fg: #f4f1e6;
+  --color-accent-soft: #d9e6d5;
 
-  /* 信号色 */
-  --color-good: #1c6b4c;
-  --color-good-soft: #dfeede5;
-  --color-bad: #a23d32;
-  --color-bad-soft: #f6e1dc;
-  --color-warn: #96660a;
-  --color-warn-soft: #f4e8cf;
+  /* 信号色（对齐 Android；顺带修掉 good-soft 原值 #dfeede5 是 7 位非法 hex） */
+  --color-good: #2a6b45;
+  --color-good-soft: #ddebda;
+  --color-bad: #a63a2b;
+  --color-bad-soft: #f5ddd1;
+  --color-warn: #8a5a10;
+  --color-warn-soft: #f3e3be;
   --color-amber: #b07818;
 
   --color-ring: #0d5b55;
-  --color-border: #e3e1d8;
-  --color-border-strong: #cfcdc2;
+  --color-border: #e0d2b0;
+  --color-border-strong: #c9b98f;
 
   --font-display: var(--font-newsreader), "Songti SC", "Noto Serif SC", serif;
   --font-sans: var(--font-figtree), "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
@@ -48,9 +48,9 @@
   --radius-lg: 16px;
   --radius-xl: 24px;
 
-  --shadow-border: 0 0 0 1px rgba(25, 31, 30, 0.08), 0 1px 2px -1px rgba(25, 31, 30, 0.05);
-  --shadow-border-hover: 0 0 0 1px rgba(13, 91, 85, 0.22), 0 6px 18px -8px rgba(25, 31, 30, 0.16);
-  --shadow-raised: 0 0 0 1px rgba(25, 31, 30, 0.06), 0 10px 30px -12px rgba(25, 31, 30, 0.18);
+  --shadow-border: 0 0 0 1px rgba(43, 38, 34, 0.08), 0 1px 2px -1px rgba(43, 38, 34, 0.05);
+  --shadow-border-hover: 0 0 0 1px rgba(13, 91, 85, 0.22), 0 6px 18px -8px rgba(43, 38, 34, 0.16);
+  --shadow-raised: 0 0 0 1px rgba(43, 38, 34, 0.06), 0 10px 30px -12px rgba(43, 38, 34, 0.18);
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --motion-quick: 150ms;

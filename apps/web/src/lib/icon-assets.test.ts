@@ -39,9 +39,9 @@ function readPng(file: string) {
   };
 }
 
-const PORCELAIN = "#f6f5f1";
+const PAPER = "#f3e9d2";
 const ACCENT = "#0d5b55";
-const INK = "#191f1e";
+const INK = "#2b2622";
 
 function hex([r, g, b]: [number, number, number, number]) {
   return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
@@ -69,7 +69,7 @@ describe("PWA 图标资产契约", () => {
       for (const [x, y] of [[1, 1], [size - 2, 1], [1, size - 2], [size - 2, size - 2]] as const) {
         const [r, g, b, a] = png.pixel(x, y);
         expect(a).toBe(255);
-        expect(hex([r, g, b, a])).toBe(PORCELAIN);
+        expect(hex([r, g, b, a])).toBe(PAPER);
       }
       // 中心墨点（ink）
       expect(hex(png.pixel(size >> 1, size >> 1))).toBe(INK);
@@ -87,7 +87,7 @@ describe("PWA 图标资产契约", () => {
     for (const [sx, sy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]] as const) {
       const x = size / 2 + sx * d;
       const y = size / 2 + sy * d;
-      expect(hex(png.pixel(Math.round(x), Math.round(y)))).toBe(PORCELAIN);
+      expect(hex(png.pixel(Math.round(x), Math.round(y)))).toBe(PAPER);
     }
   });
 });
