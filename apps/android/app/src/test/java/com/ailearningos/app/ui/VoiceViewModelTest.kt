@@ -21,7 +21,14 @@ import com.ailearningos.app.testutil.voiceQuestionFixture
 import com.ailearningos.app.testutil.voiceSessionFixture
 import com.ailearningos.app.data.model.VoiceResume
 import com.ailearningos.app.data.VoiceGateway
+import com.ailearningos.app.narration.NarrationItem
+import com.ailearningos.app.narration.Narrator
+import com.ailearningos.app.narration.NarratorStatus
+import com.ailearningos.app.testutil.FakeAudioFocus
+import com.ailearningos.app.testutil.FakeNarratorServiceBridge
+import com.ailearningos.app.testutil.GatedPlaybackEngine
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import com.ailearningos.app.ui.voice.VoiceEntry
 import com.ailearningos.app.ui.voice.VoiceLive
 import com.ailearningos.app.ui.voice.VoiceUiState
@@ -86,7 +93,7 @@ class VoiceViewModelTest {
         }
     }
 
-    private fun newViewModel(entry: VoiceEntry): VoiceViewModel {
+    private fun newViewModel(entry: VoiceEntry, narrator: Narrator? = null): VoiceViewModel {
         val model = VoiceViewModel(
             voice = gateway,
             exam = examGateway,
@@ -94,6 +101,7 @@ class VoiceViewModelTest {
             capture = capture,
             playback = playback,
             entry = entry,
+            narrator = narrator,
             clock = { ++nowMillis },
         )
         created.add(model)
@@ -906,35 +914,6 @@ class VoiceViewModelTest {
         assertNotNull(value.error)
     }
 
-    // ---------- Picker ----------
-
-    @Test
-    fun `picker entry shows providers and resume slot`() = runVoiceTest {
-        voiceResumeStore.seed(VoiceResumeSlot("vs-pick", "exam-fixture-0001"))
-
-        val model = newViewModel(VoiceEntry.Picker)
-
-        val state = model.state.value
-        assertTrue(state is VoiceUiState.Picker)
-        val picker = (state as VoiceUiState.Picker).value
-        assertEquals("local", picker.providers?.voiceMode)
-        assertEquals("vs-pick", picker.resumeSlot?.sessionId)
-        assertNull(picker.error)
-    }
-
-    @Test
-    fun `picker provider failure still shows slot with error`() = runVoiceTest {
-        gateway.providersResult = Result.failure(AppError(AppErrorKind.SERVER))
-        voiceResumeStore.seed(VoiceResumeSlot("vs-pick", "exam-fixture-0001"))
-
-        val model = newViewModel(VoiceEntry.Picker)
-
-        val picker = (model.state.value as VoiceUiState.Picker).value
-        assertNull(picker.providers)
-        assertNotNull(picker.error)
-        assertEquals("vs-pick", picker.resumeSlot?.sessionId) // 恢复提示不受链路概要失败影响
-    }
-
     // ---------- trace 尽力而为 ----------
 
     @Test
@@ -945,5 +924,85 @@ class VoiceViewModelTest {
         model.sendCommand("start_reading")
 
         assertEquals("WAITING_ANSWER", live(model).status) // 播报链照常完成
+    }
+
+    // ---------- 与 AI 讲师共用一个播放引擎 / 离开页面收掉录音 ----------
+
+    @Test
+    fun `entering the voice page pauses the AI lecturer`() = runVoiceTest {
+        val lecturerScope = CoroutineScope(mainDispatcherRule.testDispatcher)
+        try {
+            val lecturer = Narrator(
+                voice = gateway,
+                playback = GatedPlaybackEngine(),
+                focus = FakeAudioFocus(),
+                service = FakeNarratorServiceBridge(),
+                scope = lecturerScope,
+            )
+            lecturer.play("课程", listOf(NarrationItem(id = "a", heading = "第一章", paragraphs = listOf("一。"))))
+            assertEquals(NarratorStatus.Playing, lecturer.state.value.status)
+
+            val model = newViewModel(VoiceEntry.Start("functions-basics"), narrator = lecturer)
+
+            assertEquals(NarratorStatus.Paused, lecturer.state.value.status)
+            assertTrue("讲课内容留着，练完可以继续听", lecturer.state.value.hasContent)
+            assertEquals("SESSION_READY", live(model).status)
+        } finally {
+            lecturerScope.cancel()
+        }
+    }
+
+    @Test
+    fun `leaving the page mid-recording gives the microphone back`() = runVoiceTest {
+        val store = ViewModelStore()
+        val model = ViewModelProvider(
+            store,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    newViewModel(VoiceEntry.Start("functions-basics")) as T
+            },
+        )[VoiceViewModel::class.java]
+        advanceToWaiting(model)
+        model.setMicGranted(true)
+        model.toggleRecording()
+        assertTrue(live(model).recording)
+        assertTrue(capture.isActive)
+
+        store.clear() // 返回键离开：作用域取消之后调 onCleared
+
+        assertEquals("麦克风必须还回去，不能在别的页面后面继续录", 1, capture.cancelCalls)
+        assertFalse(capture.isActive)
+    }
+
+    @Test
+    fun `leaving the screen mid-recording stops the recording and the playback`() = runVoiceTest {
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+        advanceToWaiting(model)
+        model.setMicGranted(true)
+        model.toggleRecording()
+        assertTrue(live(model).recording)
+        val stopCallsBefore = playback.stopCalls
+
+        model.leaveScreen() // 切到别的标签 / 退到后台：这一页还活着，只是看不见了
+
+        val value = live(model)
+        assertFalse(value.recording)
+        assertFalse(capture.isActive)
+        assertEquals(1, capture.cancelCalls)
+        assertEquals("在途播放也要停", stopCallsBefore + 1, playback.stopCalls)
+        assertEquals("作废的录音不识别", 0, capture.stopCalls)
+    }
+
+    @Test
+    fun `leaving the screen with nothing in flight leaves the microphone alone`() = runVoiceTest {
+        val model = newViewModel(VoiceEntry.Start("functions-basics"))
+        advanceToWaiting(model)
+        val stopCallsBefore = playback.stopCalls
+
+        model.leaveScreen()
+
+        assertEquals(0, capture.cancelCalls)
+        assertEquals(stopCallsBefore + 1, playback.stopCalls)
     }
 }

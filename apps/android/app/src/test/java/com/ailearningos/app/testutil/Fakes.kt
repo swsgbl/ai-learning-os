@@ -1,6 +1,7 @@
 package com.ailearningos.app.testutil
 
 import com.ailearningos.app.core.AppError
+import com.ailearningos.app.data.remote.LectureDto
 import com.ailearningos.app.data.remote.StudyViewDto
 import com.ailearningos.app.data.remote.ExamHistoryItemDto
 import com.ailearningos.app.data.remote.DailyPlanDto
@@ -440,6 +441,14 @@ class FakeExamGateway : ExamGateway {
     var paperStudyResult: Result<StudyViewDto?> = Result.success(null)
 
     override suspend fun paperStudy(paperId: String): StudyViewDto? = paperStudyResult.getOrThrow()
+
+    var paperLectureResult: Result<LectureDto?> = Result.success(null)
+    val paperLectureCalls = mutableListOf<String>()
+
+    override suspend fun paperLecture(paperId: String): LectureDto? {
+        paperLectureCalls.add(paperId)
+        return paperLectureResult.getOrThrow()
+    }
     override suspend fun exam(examId: String): ExamSession {
         examCalls.add(examId)
         failNextExam?.let { error ->
@@ -750,10 +759,19 @@ class FakeAudioCaptureEngine : AudioCaptureEngine {
 
     override val isActive: Boolean get() = activeFlag
 
+    /** 页面离开时收掉在录的一段（真实现同时归还设备） */
+    var cancelCalls = 0
+        private set
+
     override suspend fun start() {
         startError?.let { throw it }
         startCalls++
         activeFlag = true
+    }
+
+    override fun cancel() {
+        cancelCalls++
+        activeFlag = false
     }
 
     override suspend fun stop(): ByteArray {

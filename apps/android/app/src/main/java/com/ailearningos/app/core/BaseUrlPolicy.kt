@@ -44,6 +44,16 @@ object BaseUrlPolicy {
     /** debug 构建未配置时的默认地址（Android 模拟器访问宿主机 127.0.0.1） */
     const val DEFAULT_DEBUG_BASE_URL = "http://10.0.2.2:8000/"
 
+    /**
+     * release 构建未配置时的默认地址：官方公共服务器（安装包就是从这里分发的）。
+     * 自建服务器在「我的 → API 地址」里改；release 强制 https，这个默认值不可能落到调试地址上。
+     */
+    const val DEFAULT_RELEASE_BASE_URL = "https://ndtool.cn/aios/"
+
+    /** 当前构建没配置地址时用的默认值 */
+    fun defaultBaseUrl(allowInsecureHttp: Boolean): String =
+        if (allowInsecureHttp) DEFAULT_DEBUG_BASE_URL else DEFAULT_RELEASE_BASE_URL
+
     private const val SCHEME_HTTP = "http"
     private const val SCHEME_HTTPS = "https"
 

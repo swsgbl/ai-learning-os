@@ -3,6 +3,7 @@ package com.ailearningos.app.data
 import com.ailearningos.app.core.AppError
 import com.ailearningos.app.core.AppErrorKind
 import com.ailearningos.app.core.BaseUrlPolicy
+import com.ailearningos.app.core.BaseUrlValidation
 import com.ailearningos.app.testutil.FakeSettingsStore
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -16,6 +17,18 @@ class ApiConfigProviderTest {
     fun `empty store falls back to emulator debug default`() = runTest {
         val provider = ApiConfigProvider(FakeSettingsStore(), allowInsecureHttp = true)
         assertEquals(BaseUrlPolicy.DEFAULT_DEBUG_BASE_URL, provider.resolve())
+    }
+
+    @Test
+    fun `empty store in a release build falls back to the official server`() = runTest {
+        val provider = ApiConfigProvider(FakeSettingsStore(), allowInsecureHttp = false)
+
+        assertEquals(BaseUrlPolicy.DEFAULT_RELEASE_BASE_URL, provider.resolve())
+        // 默认值自己必须过得了 release 的校验（https、无 query/fragment、恰好一个尾部斜杠）
+        assertEquals(
+            BaseUrlValidation.Valid(BaseUrlPolicy.DEFAULT_RELEASE_BASE_URL),
+            BaseUrlPolicy.validate(BaseUrlPolicy.defaultBaseUrl(allowInsecureHttp = false), allowInsecureHttp = false),
+        )
     }
 
     @Test
@@ -34,13 +47,6 @@ class ApiConfigProviderTest {
             allowInsecureHttp = true,
         )
         assertEquals("http://192.168.1.5:8000/", provider.resolve())
-    }
-
-    @Test
-    fun `release without config rejects insecure default`() = runTest {
-        val provider = ApiConfigProvider(FakeSettingsStore(), allowInsecureHttp = false)
-        val error = catchesAppError { provider.resolve() }
-        assertEquals(AppErrorKind.BAD_CONFIG, error.kind)
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.ailearningos.app.ui.voice
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,10 +12,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -33,15 +38,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ailearningos.app.data.model.VoiceQuestion
+import com.ailearningos.app.ui.theme.AiosColors
 import com.ailearningos.app.ui.common.ErrorView
 import com.ailearningos.app.ui.common.LoadingView
 import com.ailearningos.app.ui.components.SectionCard
-import com.ailearningos.app.ui.theme.Subtle
+import com.ailearningos.app.ui.icons.AiosIcons
 
 /**
- * 语音陪练页（M12-03）：选试卷进入（Start）/会话恢复（Resume）/tab 选择（Picker）。
+ * 语音陪练页（M12-03）：从课程的「语音陪练」进入（Start），或从首页「继续上次的语音陪练」恢复（Resume）。
  *
  * 交互边界：状态/题面/答案全部呈现服务端返回；录音须授权且状态可见；
  * 播报失败可重试；不描述实现细节，主操作单手可达。
@@ -67,6 +75,11 @@ fun VoiceScreen(
         micGranted = granted
         viewModel.setMicGranted(granted)
     }
+    // 这一页不再可见（切到别的标签、退到后台）：停掉在途播放、收掉没结束的录音。
+    // 转屏重建不算离开——那一下不该把正在录的这段丢掉
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        if ((context as? Activity)?.isChangingConfigurations != true) viewModel.leaveScreen()
+    }
 
     when (val current = state) {
         is VoiceUiState.Loading -> Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -81,12 +94,6 @@ fun VoiceScreen(
             ErrorView(message = current.message, onRetry = viewModel::begin)
         }
 
-        is VoiceUiState.Picker -> PickerBody(
-            picker = current.value,
-            onRetry = viewModel::refreshPicker,
-            onOpenVoiceSession = onOpenVoiceSession,
-        )
-
         is VoiceUiState.Live -> SessionBody(
             live = current.value,
             micGranted = micGranted,
@@ -100,73 +107,6 @@ fun VoiceScreen(
             onBack = onBack,
         )
     }
-}
-
-// ---------- Picker（tab 入口：链路概要 + 恢复提示 + 选卷引导） ----------
-
-@Composable
-private fun PickerBody(
-    picker: VoicePickerState,
-    onRetry: () -> Unit,
-    onOpenVoiceSession: (String) -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item { Text("语音陪练", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 12.dp)) }
-        item {
-            SectionCard(title = "怎么开始") {
-                Text(
-                    "在学习页选择一套试卷，点击「语音陪练」即可开始。" +
-                        "进入后按题听读、口述或点选作答，可随时暂停、打断或结束。",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        }
-        item {
-            SectionCard(title = "语音链路") {
-                if (picker.loading) {
-                    LoadingView("正在获取语音链路…")
-                } else if (picker.providers != null) {
-                    val providers = picker.providers
-                    Text(
-                        "当前模式：${modeLabel(providers.voiceMode)}。" +
-                            "听写：${providers.asr.provider}${if (providers.asr.fallback) "（已降级本地）" else ""}；" +
-                            "播报：${providers.tts.provider}${if (providers.tts.fallback) "（已降级本地）" else ""}。",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                } else {
-                    Text("语音链路状态暂不可用。", style = MaterialTheme.typography.bodyMedium)
-                }
-                if (picker.error != null) {
-                    TextButton(onClick = onRetry) { Text("重试") }
-                }
-            }
-        }
-        if (picker.resumeSlot != null) {
-            item {
-                SectionCard(title = "未完成的语音陪练") {
-                    Text(
-                        "检测到上次未收口的语音陪练。进入后按服务端状态继续当前题；" +
-                            "若会话已收口会提示重新开始。",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Button(
-                        onClick = { onOpenVoiceSession(picker.resumeSlot.sessionId) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("继续语音陪练") }
-                }
-            }
-        }
-    }
-}
-
-private fun modeLabel(mode: String): String = when (mode) {
-    "local" -> "本地"
-    "cloud" -> "云端"
-    "hybrid" -> "混合"
-    else -> mode
 }
 
 // ---------- Session（陪练进行中） ----------
@@ -190,7 +130,7 @@ private fun SessionBody(
                     Text(
                         "第 ${live.questionPosition}/${live.questionTotal} 题",
                         style = MaterialTheme.typography.labelMedium,
-                        color = Subtle,
+                        color = AiosColors.subtle,
                     )
                 },
             )
@@ -247,7 +187,9 @@ private fun SessionBody(
             }
         }
         item { PlaybackControls(live, viewModel) }
-        if (!live.isReportReady && live.examClosed == null) {
+        // 还没开始读题时作答区全是禁用控件，却把「开始读题」挤到小屏折叠线以下（真机实测）——
+        // 会话开始（读过题）后再出现作答区
+        if (!live.isReportReady && live.examClosed == null && live.status != "SESSION_READY") {
             item { AnswerArea(live, micGranted, onRequestMic, viewModel) }
         }
         item { AdvanceControls(live, viewModel) }
@@ -257,13 +199,15 @@ private fun SessionBody(
 @Composable
 private fun Header(onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
     Row(
-        modifier = Modifier.padding(top = 12.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("语音陪练", style = MaterialTheme.typography.titleLarge)
+        IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+            Icon(AiosIcons.ArrowBack, contentDescription = "返回")
+        }
+        Spacer(Modifier.width(4.dp))
+        Text("语音陪练", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         trailing()
-        TextButton(onClick = onBack) { Text("返回") }
     }
 }
 
@@ -304,7 +248,7 @@ private fun StatusCard(live: VoiceLive) {
                         fontWeight = FontWeight.Medium,
                     )
                 } else if (!live.playing && !live.paused && !live.recording && !live.transcribing && live.committedAnswer == null) {
-                    Text(hintFor(live), style = MaterialTheme.typography.bodySmall, color = Subtle)
+                    Text(hintFor(live), style = MaterialTheme.typography.bodySmall, color = AiosColors.subtle)
                 }
             }
         }
@@ -530,7 +474,7 @@ private fun ReportBody(report: com.ailearningos.app.data.model.VoiceReport, onBa
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Header(onBack = onBack, trailing = { Text("全卷完成", style = MaterialTheme.typography.labelMedium, color = Subtle) })
+            Header(onBack = onBack, trailing = { Text("全卷完成", style = MaterialTheme.typography.labelMedium, color = AiosColors.subtle) })
         }
         item {
             SectionCard(title = "本次结果") {
@@ -552,7 +496,7 @@ private fun ReportBody(report: com.ailearningos.app.data.model.VoiceReport, onBa
                         Text(
                             "错因：${mistake.diagnosis}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Subtle,
+                            color = AiosColors.subtle,
                         )
                     }
                 }
@@ -571,7 +515,7 @@ private fun ReportBody(report: com.ailearningos.app.data.model.VoiceReport, onBa
             Text(
                 "更详细的讲解可在学习与审阅中查看。",
                 style = MaterialTheme.typography.bodySmall,
-                color = Subtle,
+                color = AiosColors.subtle,
                 modifier = Modifier.padding(bottom = 16.dp),
             )
         }

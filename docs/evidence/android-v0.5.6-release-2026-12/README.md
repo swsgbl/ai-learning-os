@@ -67,3 +67,11 @@ Play Protect 弹窗选的是「Install without scanning」（不上传；它是�
   不影响功能（健康检查本身是「正常」），是不该给用户看的内部信息；改版的「我的」页一并处理。
 - 全新安装的正式包仍然不带服务器地址（0.5.5 记录里提过）。改版分支给正式包加了默认地址 `https://ndtool.cn/aios/`
   （单个常量，可回退），随 0.6.0 发布。
+
+## 6. 后补：真机门禁已通过（2026-12-07）
+
+手机连上 USB 调试后补跑了公开发布门禁（`.verify/android-public-smoke-v056`）：
+
+- 设备：Huawei MGA-AL00（物理机，Android 10 / API 29），manifest 取自 `https://ndtool.cn/aios/download-manifest.json`；
+- 安装包：v2+v3 双签名，`versionCode 22`（0.5.6）；
+- 启动稳定、`/health` 正常、报告 **0 failures**（`public_ready=false` 是门禁工具对预生产标识的有意保留，不是失败）。

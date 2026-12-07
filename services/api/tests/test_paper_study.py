@@ -99,8 +99,7 @@ def test_study_view_tolerates_two_drafts_pointing_at_the_same_paper(client):
     draft_ids = [first.json()["id"], second.json()["id"]]
 
     async def point_both_drafts_at_paper():
-        # 这条测试路径不触发草稿回写（两个草稿的 materialized_paper_id 都还是空），
-        # 直接按线上出现过的形态摆数据：两个草稿指向同一份试卷
+        # 直接按线上出现过的形态摆数据：两个草稿指向同一份试卷（materialize 只回写各自那一份）
         async with client.app.state.sessionmaker() as session:
             await session.execute(
                 update(CourseGenerationDraftRow)

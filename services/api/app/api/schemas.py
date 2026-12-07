@@ -45,6 +45,9 @@ class PaperOut(BaseModel):
     origin_url: str | None
     # M15-007: 当前用户自有卷 = true（materialize 的定制课程）；公共卷 = false
     mine: bool = False
+    # 这份试卷是不是「定制课程」（由课程草稿生成、有学习视图和讲稿）。
+    # 自有卷不全是课程（导入卷等）；None = 这个接口没有判定，客户端自行回退
+    is_course: bool | None = None
 
 
 class PublicQuestionOut(BaseModel):

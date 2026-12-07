@@ -25,11 +25,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.ailearningos.app.data.model.ExamQuestion
 import com.ailearningos.app.data.remote.AiosJson
+import com.ailearningos.app.ui.theme.AiosColors
 import com.ailearningos.app.ui.common.questionTypeLabel
 import com.ailearningos.app.ui.components.SectionCard
-import com.ailearningos.app.ui.theme.Accent
-import com.ailearningos.app.ui.theme.AccentFg
-import com.ailearningos.app.ui.theme.Border
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -98,9 +96,9 @@ private fun SingleChoiceOptions(
                 onClick = { if (enabled) onChoose(question.id, option.key) },
                 enabled = enabled,
                 shape = MaterialTheme.shapes.medium,
-                color = if (active) Accent else MaterialTheme.colorScheme.surface,
-                contentColor = if (active) AccentFg else MaterialTheme.colorScheme.onSurface,
-                border = BorderStroke(1.dp, if (active) Accent else Border),
+                color = if (active) AiosColors.accent else MaterialTheme.colorScheme.surface,
+                contentColor = if (active) AiosColors.accentFg else MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(1.dp, if (active) AiosColors.accent else AiosColors.border),
                 modifier = Modifier
                     .fillMaxWidth()
                     .semantics {

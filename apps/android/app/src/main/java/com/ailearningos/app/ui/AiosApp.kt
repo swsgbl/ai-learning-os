@@ -2,328 +2,461 @@ package com.ailearningos.app.ui
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.ailearningos.app.BuildConfig
+import com.ailearningos.app.narration.Narrator
+import com.ailearningos.app.ui.components.LocalNarrator
+import com.ailearningos.app.ui.create.CreateCourseScreen
+import com.ailearningos.app.ui.create.CreateCourseViewModel
 import com.ailearningos.app.ui.exam.ExamCenterScreen
 import com.ailearningos.app.ui.exam.ExamScreen
+import com.ailearningos.app.ui.exam.ExamViewModel
 import com.ailearningos.app.ui.governance.GovernanceScreen
 import com.ailearningos.app.ui.governance.GovernanceViewModel
 import com.ailearningos.app.ui.home.HomeScreen
+import com.ailearningos.app.ui.home.HomeViewModel
+import com.ailearningos.app.ui.home.LearnViewModel
 import com.ailearningos.app.ui.icons.AiosIcons
 import com.ailearningos.app.ui.learning.LearningSprintScreen
-import com.ailearningos.app.ui.learning.TextbookWorkbenchScreen
-import com.ailearningos.app.ui.learning.TextbookViewModel
 import com.ailearningos.app.ui.learning.LearningSprintViewModel
+import com.ailearningos.app.ui.learning.TextbookViewModel
+import com.ailearningos.app.ui.learning.TextbookWorkbenchScreen
 import com.ailearningos.app.ui.login.LoginScreen
+import com.ailearningos.app.ui.login.LoginViewModel
+import com.ailearningos.app.ui.narration.LectureViewModel
+import com.ailearningos.app.ui.narration.NarratorDock
+import com.ailearningos.app.ui.narration.NarratorScreen
+import com.ailearningos.app.ui.progress.ProgressViewModel
 import com.ailearningos.app.ui.review.ReviewScreen
+import com.ailearningos.app.ui.review.ReviewViewModel
 import com.ailearningos.app.ui.search.SearchScreen
 import com.ailearningos.app.ui.search.SearchViewModel
 import com.ailearningos.app.ui.session.SessionViewModel
 import com.ailearningos.app.ui.settings.SettingsScreen
-import com.ailearningos.app.ui.create.CreateCourseScreen
-import com.ailearningos.app.ui.progress.ProgressScreen
-import com.ailearningos.app.ui.progress.ProgressViewModel
-import com.ailearningos.app.ui.create.CreateCourseViewModel
-import com.ailearningos.app.ui.study.StudyScreen
+import com.ailearningos.app.ui.settings.SettingsViewModel
+import com.ailearningos.app.ui.study.CourseScreen
+import com.ailearningos.app.ui.study.CourseViewModel
 import com.ailearningos.app.ui.study.StudyViewModel
+import com.ailearningos.app.ui.theme.AiosColors
+import com.ailearningos.app.ui.theme.AiosMotion
+import com.ailearningos.app.ui.theme.paperGrain
+import com.ailearningos.app.ui.voice.SpeechInputViewModel
 import com.ailearningos.app.ui.voice.VoiceScreen
+import com.ailearningos.app.ui.voice.VoiceViewModel
+import com.ailearningos.app.ui.workbench.WorkbenchScreen
 
 /**
- * 壳 + 考试/语音/搜索业务导航（M12-02/M12-03/M12-04）：单 Activity + Navigation + 底部导航。
- * 登录页/考场/审阅不占底栏位；考场、审阅与语音陪练流程页为全屏。
+ * 应用外壳：三个标签——学习 / 工作台 / 我的。
+ *
+ * 信息架构按「打开 App 是来学习的」排：
+ * - **学习**（首页）：搜索、我的课程排第一、新建课程；
+ * - **工作台**：今天学什么、考场与考试记录（考试只是结果的验证）、学习冲刺、教材工作台；
+ * - **我的**：账号、服务器、更新、隐私与安全。
+ * 语音不再单独占一个标签——它是系统的一部分：搜索框和学习目标能语音输入，课程里能语音陪练，
+ * 任何内容都能交给 AI 讲师朗读（底部常驻播放条，退到后台继续讲）。
+ *
+ * 页面切换：标签之间淡入淡出并轻微上移；进入详情从右侧滑入，返回滑出（支持预测性返回）。
  */
-enum class AiosDestination(val route: String, val label: String, val icon: ImageVector) {
-    Home("home", "首页", Icons.Filled.Home),
-    Study("study", "学习", AiosIcons.School),
-    ExamCenter("exam-center", "考场", AiosIcons.BookOpen),
-    Progress("progress", "工作台", Icons.Filled.List),
-    Search("search", "搜索", Icons.Filled.Search),
-    Voice("voice", "语音", AiosIcons.Mic),
-    Settings("settings", "设置", Icons.Filled.Settings),
+enum class AiosTab(val route: String, val label: String, val icon: ImageVector) {
+    Learn("home", "学习", AiosIcons.BookOpen),
+    Workbench("workbench", "工作台", AiosIcons.Dashboard),
+    Profile("profile", "我的", AiosIcons.Person),
 }
 
-/** M15-025：底栏展示集——考场审阅入底栏（与 Web「考场审阅」导航对齐，用户实测找不到入口） */
-val bottomBarDestinations: List<AiosDestination> = listOf(
-    AiosDestination.Home,
-    AiosDestination.Study,
-    AiosDestination.ExamCenter,
-    AiosDestination.Progress,
-    AiosDestination.Voice,
-    AiosDestination.Settings,
-)
+internal val TAB_ROUTES: Set<String> = AiosTab.entries.map { it.route }.toSet()
 
 const val LOGIN_ROUTE = "login"
 const val EXAM_PAPER_ROUTE = "exam-paper/{paperId}"
 const val EXAM_RESUME_ROUTE = "exam/{examId}"
 const val REVIEW_ROUTE = "review/{examId}"
-const val STUDY_MODE_ROUTE = "study-mode/{paperId}"
 const val GOVERNANCE_ROUTE = "governance"
 const val CREATE_COURSE_ROUTE = "create-course"
 const val LEARNING_SPRINT_ROUTE = "learning-sprint"
 const val TEXTBOOK_ROUTE = "textbook-workbench"
+const val EXAM_CENTER_ROUTE = "exam-center"
+const val SEARCH_ROUTE = "search?query={query}"
+const val COURSE_ROUTE = "course/{paperId}"
 const val VOICE_PAPER_ROUTE = "voice-paper/{paperId}"
 const val VOICE_SESSION_ROUTE = "voice-session/{sessionId}"
+const val NARRATOR_ROUTE = "narrator"
+
+fun searchRoute(query: String?): String =
+    if (query.isNullOrBlank()) "search" else "search?query=${Uri.encode(query)}"
 
 @Composable
-fun AiosApp(viewModelFactory: ViewModelProvider.Factory) {
-    val navController = rememberNavController()
-    val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route
+fun AiosApp(viewModelFactory: ViewModelProvider.Factory, narrator: Narrator) {
+    CompositionLocalProvider(LocalNarrator provides narrator) {
+        val navController = rememberNavController()
+        val backStackEntry by navController.currentBackStackEntryAsState()
+        val currentRoute = backStackEntry?.destination?.route
+        val onTab = currentRoute in TAB_ROUTES
+        val dark = isSystemInDarkTheme()
+        val appContext = LocalContext.current
 
-    val sessionViewModel: SessionViewModel = viewModel(factory = viewModelFactory)
-    val homeViewModel: com.ailearningos.app.ui.home.HomeViewModel = viewModel(factory = viewModelFactory)
-    val settingsViewModel: com.ailearningos.app.ui.settings.SettingsViewModel = viewModel(factory = viewModelFactory)
-    val loginViewModel: com.ailearningos.app.ui.login.LoginViewModel = viewModel(factory = viewModelFactory)
+        val sessionViewModel: SessionViewModel = viewModel(factory = viewModelFactory)
+        val homeViewModel: HomeViewModel = viewModel(factory = viewModelFactory)
+        val settingsViewModel: SettingsViewModel = viewModel(factory = viewModelFactory)
+        val loginViewModel: LoginViewModel = viewModel(factory = viewModelFactory)
+        val settingsState by settingsViewModel.state.collectAsStateWithLifecycle()
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            val showBottomBar = bottomBarDestinations.any { it.route == currentRoute }
-            if (showBottomBar) {
-                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                    bottomBarDestinations.forEach { destination ->
-                        NavigationBarItem(
-                            selected = currentRoute == destination.route,
-                            onClick = {
-                                navController.navigate(destination.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .paperGrain(dark),
+        ) {
+            Scaffold(
+                containerColor = Color.Transparent,
+                bottomBar = {
+                    Column(Modifier.navigationBarsPadding()) {
+                        // 播放器页自己就是完整的控制面，不再叠一条迷你播放条
+                        if (currentRoute != NARRATOR_ROUTE) {
+                            NarratorDock(
+                                onOpen = { navController.navigate(NARRATOR_ROUTE) { launchSingleTop = true } },
+                            )
+                        }
+                        AnimatedVisibility(
+                            visible = onTab,
+                            enter = expandVertically(tween(220, easing = AiosMotion.Emphasized)) + fadeIn(tween(200)),
+                            exit = shrinkVertically(tween(160, easing = AiosMotion.EmphasizedAccelerate)) + fadeOut(tween(120)),
+                        ) {
+                            AiosNavigationBar(currentRoute = currentRoute, onSelect = navController::navigateToTab)
+                        }
+                    }
+                },
+            ) { padding ->
+                NavHost(
+                    navController = navController,
+                    startDestination = AiosTab.Learn.route,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                    enterTransition = {
+                        if (targetState.destination.route in TAB_ROUTES) {
+                            fadeIn(AiosMotion.page()) + slideInVertically(tween(320, easing = AiosMotion.Emphasized)) { it / 40 }
+                        } else {
+                            slideInHorizontally(tween(340, easing = AiosMotion.EmphasizedDecelerate)) { it } + fadeIn(tween(200))
+                        }
+                    },
+                    exitTransition = {
+                        if (initialState.destination.route in TAB_ROUTES) {
+                            fadeOut(tween(90))
+                        } else {
+                            slideOutHorizontally(tween(260, easing = AiosMotion.EmphasizedAccelerate)) { -it / 8 } +
+                                fadeOut(tween(200))
+                        }
+                    },
+                    popEnterTransition = {
+                        if (targetState.destination.route in TAB_ROUTES) {
+                            fadeIn(tween(200))
+                        } else {
+                            slideInHorizontally(tween(300, easing = AiosMotion.EmphasizedDecelerate)) { -it / 8 } +
+                                fadeIn(tween(220))
+                        }
+                    },
+                    popExitTransition = {
+                        slideOutHorizontally(tween(300, easing = AiosMotion.EmphasizedAccelerate)) { it } + fadeOut(tween(220))
+                    },
+                ) {
+                    composable(AiosTab.Learn.route) {
+                        HomeScreen(
+                            learnViewModel = viewModel(factory = viewModelFactory),
+                            speechViewModel = viewModel(factory = viewModelFactory),
+                            lectureViewModel = viewModel(factory = viewModelFactory),
+                            sessionViewModel = sessionViewModel,
+                            // 只有 debug 包才需要先连服务器：正式包默认连官方服务器
+                            firstLaunch = settingsState.effectiveBaseUrl == null && BuildConfig.ALLOW_INSECURE_HTTP,
+                            onOpenLogin = { navController.navigate(LOGIN_ROUTE) },
+                            onOpenCreateCourse = { navController.navigate(CREATE_COURSE_ROUTE) { launchSingleTop = true } },
+                            onOpenSearch = { query -> navController.navigate(searchRoute(query)) { launchSingleTop = true } },
+                            onOpenCourse = { paperId -> navController.navigate("course/$paperId") { launchSingleTop = true } },
+                            onOpenExamCenter = { navController.navigate(EXAM_CENTER_ROUTE) },
+                            onResumeVoice = { sessionId ->
+                                navController.navigate("voice-session/$sessionId") { launchSingleTop = true }
                             },
-                            icon = { Icon(destination.icon, contentDescription = destination.label) },
-                            label = { Text(destination.label) },
+                            onOpenSettings = { navController.navigateToTab(AiosTab.Profile) },
+                        )
+                    }
+                    composable(AiosTab.Workbench.route) {
+                        WorkbenchScreen(
+                            progressViewModel = viewModel(factory = viewModelFactory),
+                            studyViewModel = viewModel(factory = viewModelFactory),
+                            onOpenExamCenter = { navController.navigate(EXAM_CENTER_ROUTE) },
+                            onResumeExam = { examId -> navController.navigate("exam/$examId") { launchSingleTop = true } },
+                            onOpenLearningSprint = { navController.navigate(LEARNING_SPRINT_ROUTE) { launchSingleTop = true } },
+                            onOpenTextbook = { navController.navigate(TEXTBOOK_ROUTE) { launchSingleTop = true } },
+                            onOpenLearn = { navController.navigateToTab(AiosTab.Learn) },
+                        )
+                    }
+                    composable(AiosTab.Profile.route) {
+                        SettingsScreen(
+                            settingsViewModel = settingsViewModel,
+                            sessionViewModel = sessionViewModel,
+                            homeViewModel = homeViewModel,
+                            onOpenGovernance = { navController.navigate(GOVERNANCE_ROUTE) { launchSingleTop = true } },
+                            onOpenLogin = { navController.navigate(LOGIN_ROUTE) },
+                            onOpenUpdateUrl = { url ->
+                                appContext.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    },
+                                )
+                            },
+                        )
+                    }
+                    composable(CREATE_COURSE_ROUTE) {
+                        CreateCourseScreen(
+                            viewModel = viewModel(factory = viewModelFactory),
+                            speechViewModel = viewModel(factory = viewModelFactory),
+                            // 生成完成回到首页：用「弹回」而不是「切标签」——切标签会把被弹出的这一页
+                            // 存起来并在回到首页时恢复，真机实测课程已生成、页面却还停在新建页
+                            onDone = { navController.popBackStack(AiosTab.Learn.route, inclusive = false) },
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(COURSE_ROUTE) { entry ->
+                        val paperId = entry.arguments?.getString("paperId") ?: return@composable
+                        CourseScreen(
+                            viewModel = viewModel(factory = viewModelFactory),
+                            lectureViewModel = viewModel(factory = viewModelFactory),
+                            paperId = paperId,
+                            onStartExam = { navController.navigate("exam-paper/$paperId") { launchSingleTop = true } },
+                            onStartVoice = { navController.navigate("voice-paper/$paperId") { launchSingleTop = true } },
+                            onOpenReview = { examId -> navController.navigate("review/$examId") { launchSingleTop = true } },
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(
+                        route = SEARCH_ROUTE,
+                        arguments = listOf(navArgument("query") { type = NavType.StringType; defaultValue = "" }),
+                    ) { entry ->
+                        SearchScreen(
+                            viewModel = viewModel(factory = viewModelFactory),
+                            speechViewModel = viewModel(factory = viewModelFactory),
+                            initialQuery = entry.arguments?.getString("query").orEmpty(),
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(TEXTBOOK_ROUTE) {
+                        TextbookWorkbenchScreen(viewModel = viewModel(factory = viewModelFactory))
+                    }
+                    composable(LEARNING_SPRINT_ROUTE) {
+                        LearningSprintScreen(viewModel = viewModel(factory = viewModelFactory))
+                    }
+                    composable(EXAM_CENTER_ROUTE) {
+                        ExamCenterScreen(
+                            viewModel = viewModel(factory = viewModelFactory),
+                            onStartPaper = { paperId ->
+                                navController.navigate("exam-paper/$paperId") { launchSingleTop = true }
+                            },
+                            onResumeExam = { examId -> navController.navigate("exam/$examId") { launchSingleTop = true } },
+                            onOpenReview = { examId -> navController.navigate("review/$examId") { launchSingleTop = true } },
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(VOICE_PAPER_ROUTE) { entry ->
+                        val paperId = entry.arguments?.getString("paperId") ?: return@composable
+                        VoiceScreen(
+                            viewModel = viewModel(factory = viewModelFactory),
+                            onBack = { navController.popBackStack() },
+                            onOpenVoiceSession = { sessionId ->
+                                navController.navigate("voice-session/$sessionId") { launchSingleTop = true }
+                            },
+                        )
+                    }
+                    composable(VOICE_SESSION_ROUTE) { entry ->
+                        val sessionId = entry.arguments?.getString("sessionId") ?: return@composable
+                        VoiceScreen(
+                            viewModel = viewModel(factory = viewModelFactory),
+                            onBack = { navController.popBackStack() },
+                            onOpenVoiceSession = { target ->
+                                navController.navigate("voice-session/$target") { launchSingleTop = true }
+                            },
+                        )
+                    }
+                    composable(NARRATOR_ROUTE) {
+                        NarratorScreen(onBack = { navController.popBackStack() })
+                    }
+                    composable(LOGIN_ROUTE) {
+                        LoginScreen(
+                            loginViewModel = loginViewModel,
+                            onSuccess = {
+                                sessionViewModel.refresh()
+                                navController.popBackStack()
+                            },
+                            onClose = { navController.popBackStack() },
+                        )
+                    }
+                    composable(EXAM_PAPER_ROUTE) {
+                        ExamScreen(
+                            viewModel = viewModel(factory = viewModelFactory),
+                            onOpenReview = { examId -> navController.navigateReviewFromExam(examId) },
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(EXAM_RESUME_ROUTE) {
+                        ExamScreen(
+                            viewModel = viewModel(factory = viewModelFactory),
+                            onOpenReview = { examId -> navController.navigateReviewFromExam(examId) },
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(REVIEW_ROUTE) {
+                        ReviewScreen(
+                            viewModel = viewModel(factory = viewModelFactory),
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(GOVERNANCE_ROUTE) {
+                        GovernanceScreen(
+                            viewModel = viewModel(factory = viewModelFactory),
+                            sessionViewModel = sessionViewModel,
+                            onBack = { navController.popBackStack() },
                         )
                     }
                 }
-            }
-        },
-    ) { padding ->
-        NavHost(
-            navController = navController,
-            startDestination = AiosDestination.Home.route,
-            modifier = Modifier.fillMaxSize().padding(padding),
-        ) {
-            composable(AiosDestination.Home.route) {
-                val settingsState by settingsViewModel.state.collectAsStateWithLifecycle()
-                HomeScreen(
-                    sessionViewModel = sessionViewModel,
-                    // M15-004: 从未保存过服务器地址 = 首次使用 → 首页引导横幅
-                    firstLaunch = settingsState.effectiveBaseUrl == null,
-                    onOpenLogin = { navController.navigate(LOGIN_ROUTE) },
-                    onOpenStudy = { navController.navigate(AiosDestination.Study.route) },
-                    onOpenCreateCourse = { navController.navigate(CREATE_COURSE_ROUTE) },
-                    onOpenSearch = { navController.navigate(AiosDestination.Search.route) },
-                    onOpenVoice = { navController.navigate(AiosDestination.Voice.route) },
-                    onOpenSettings = { navController.navigate(AiosDestination.Settings.route) },
-                    onOpenGovernance = {
-                        navController.navigate(GOVERNANCE_ROUTE) { launchSingleTop = true }
-                    },
-                )
-            }
-            composable(CREATE_COURSE_ROUTE) {
-                val vm: CreateCourseViewModel = viewModel(factory = viewModelFactory)
-                CreateCourseScreen(
-                    viewModel = vm,
-                    onOpenStudy = { navController.navigate(AiosDestination.Study.route) },
-                )
-            }
-            composable(AiosDestination.Study.route) {
-                val studyViewModel: StudyViewModel = viewModel(factory = viewModelFactory)
-                StudyScreen(
-                    viewModel = studyViewModel,
-                    onStartPaper = { paperId -> navController.navigateExamPaper(paperId) },
-                    onOpenLearningSprint = { navController.navigate(LEARNING_SPRINT_ROUTE) { launchSingleTop = true } },
-                    onOpenTextbook = { navController.navigate(TEXTBOOK_ROUTE) { launchSingleTop = true } },
-                    onResumeExam = { examId -> navController.navigateExamResume(examId) },
-                    onOpenReview = { examId -> navController.navigate("review/$examId") },
-                    onStartVoicePaper = { paperId -> navController.navigateVoicePaper(paperId) },
-                    onOpenStudyMode = { paperId -> navController.navigate("study-mode/$paperId") },
-                )
-            }
-            composable(TEXTBOOK_ROUTE) {
-                val textbookVm: TextbookViewModel = viewModel(factory = viewModelFactory)
-                TextbookWorkbenchScreen(viewModel = textbookVm)
-            }
-
-            composable(LEARNING_SPRINT_ROUTE) {
-                val learningVm: LearningSprintViewModel = viewModel(factory = viewModelFactory)
-                LearningSprintScreen(viewModel = learningVm)
-            }
-            composable(AiosDestination.ExamCenter.route) {
-                val examCenterViewModel: StudyViewModel = viewModel(factory = viewModelFactory)
-                ExamCenterScreen(
-                    viewModel = examCenterViewModel,
-                    onStartPaper = { paperId -> navController.navigateExamPaper(paperId) },
-                    onResumeExam = { examId -> navController.navigateExamResume(examId) },
-                    onOpenReview = { examId -> navController.navigate("review/$examId") },
-                )
-            }
-            composable(AiosDestination.Progress.route) {
-                val progressVm: ProgressViewModel = viewModel(factory = viewModelFactory)
-                ProgressScreen(
-                    viewModel = progressVm,
-                    onOpenStudy = { navController.navigate(AiosDestination.Study.route) },
-                )
-            }
-            composable(AiosDestination.Search.route) {
-                val searchViewModel: SearchViewModel = viewModel(factory = viewModelFactory)
-                SearchScreen(viewModel = searchViewModel)
-            }
-            composable(AiosDestination.Voice.route) {
-                val voiceViewModel: com.ailearningos.app.ui.voice.VoiceViewModel =
-                    viewModel(factory = viewModelFactory)
-                VoiceScreen(
-                    viewModel = voiceViewModel,
-                    onBack = { navController.popBackStack() },
-                    onOpenVoiceSession = { sessionId -> navController.navigateVoiceSession(sessionId) },
-                )
-            }
-            composable(VOICE_PAPER_ROUTE) {
-                val voiceViewModel: com.ailearningos.app.ui.voice.VoiceViewModel =
-                    viewModel(factory = viewModelFactory)
-                VoiceScreen(
-                    viewModel = voiceViewModel,
-                    onBack = { navController.popBackStack() },
-                    onOpenVoiceSession = { sessionId -> navController.navigateVoiceSession(sessionId) },
-                )
-            }
-            composable(VOICE_SESSION_ROUTE) {
-                val voiceViewModel: com.ailearningos.app.ui.voice.VoiceViewModel =
-                    viewModel(factory = viewModelFactory)
-                VoiceScreen(
-                    viewModel = voiceViewModel,
-                    onBack = { navController.popBackStack() },
-                    onOpenVoiceSession = { sessionId -> navController.navigateVoiceSession(sessionId) },
-                )
-            }
-            composable(AiosDestination.Settings.route) {
-                val appContext = LocalContext.current
-                SettingsScreen(
-                    settingsViewModel = settingsViewModel,
-                    sessionViewModel = sessionViewModel,
-                    homeViewModel = homeViewModel,
-                    onOpenGovernance = {
-                        navController.navigate(GOVERNANCE_ROUTE) { launchSingleTop = true }
-                    },
-                    onOpenLogin = { navController.navigate(LOGIN_ROUTE) },
-                    // M15-006 更新下载：系统浏览器打开分发地址（APK 由用户确认安装，
-                    // 应用不做静默下载/安装——无 INSTALL_PACKAGES 权限诉求）
-                    onOpenUpdateUrl = { url ->
-                        appContext.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            },
-                        )
-                    },
-                )
-            }
-            composable(LOGIN_ROUTE) {
-                LoginScreen(
-                    loginViewModel = loginViewModel,
-                    onSuccess = {
-                        sessionViewModel.refresh()
-                        navController.popBackStack()
-                    },
-                )
-            }
-            composable(EXAM_PAPER_ROUTE) {
-                val examViewModel: com.ailearningos.app.ui.exam.ExamViewModel =
-                    viewModel(factory = viewModelFactory)
-                ExamScreen(
-                    viewModel = examViewModel,
-                    onOpenReview = { examId -> navController.navigateReviewFromExam(examId) },
-                    onBack = { navController.popBackStack() },
-                )
-            }
-            composable(EXAM_RESUME_ROUTE) {
-                val examViewModel: com.ailearningos.app.ui.exam.ExamViewModel =
-                    viewModel(factory = viewModelFactory)
-                ExamScreen(
-                    viewModel = examViewModel,
-                    onOpenReview = { examId -> navController.navigateReviewFromExam(examId) },
-                    onBack = { navController.popBackStack() },
-                )
-            }
-            composable(STUDY_MODE_ROUTE) { backStackEntry ->
-                val paperId = backStackEntry.arguments?.getString("paperId") ?: return@composable
-                val vm: com.ailearningos.app.ui.study.StudyModeViewModel = viewModel(factory = viewModelFactory)
-                com.ailearningos.app.ui.study.StudyModeScreen(
-                    viewModel = vm,
-                    paperId = paperId,
-                    onStartPaperExam = { navController.navigateExamPaper(paperId) },
-                    onBack = { navController.popBackStack() },
-                )
-            }
-            composable(REVIEW_ROUTE) {
-                val reviewViewModel: com.ailearningos.app.ui.review.ReviewViewModel =
-                    viewModel(factory = viewModelFactory)
-                ReviewScreen(
-                    viewModel = reviewViewModel,
-                    onBack = { navController.popBackStack() },
-                )
-            }
-            composable(GOVERNANCE_ROUTE) {
-                val governanceViewModel: GovernanceViewModel =
-                    viewModel(factory = viewModelFactory)
-                GovernanceScreen(
-                    viewModel = governanceViewModel,
-                    sessionViewModel = sessionViewModel,
-                    onBack = { navController.popBackStack() },
-                )
             }
         }
     }
 }
 
-private fun NavHostController.navigateExamPaper(paperId: String) {
-    navigate("exam-paper/$paperId") { launchSingleTop = true }
-}
-
-private fun NavHostController.navigateExamResume(examId: String) {
-    navigate("exam/$examId") { launchSingleTop = true }
-}
-
-private fun NavHostController.navigateVoicePaper(paperId: String) {
-    navigate("voice-paper/$paperId") { launchSingleTop = true }
-}
-
-private fun NavHostController.navigateVoiceSession(sessionId: String) {
-    navigate("voice-session/$sessionId") { launchSingleTop = true }
+private fun NavHostController.navigateToTab(tab: AiosTab) {
+    navigate(tab.route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
 }
 
 /** 交卷后进审阅：清掉考场页（不能回退到已交卷的考场） */
 private fun NavHostController.navigateReviewFromExam(examId: String) {
     navigate("review/$examId") {
         launchSingleTop = true
-        popUpTo(AiosDestination.Study.route)
+        popUpTo(AiosTab.Workbench.route)
+    }
+}
+
+/** 底部标签栏：一张压在纸上的窄纸条，选中项有墨绿圆底并轻微弹一下 */
+@Composable
+internal fun AiosNavigationBar(currentRoute: String?, onSelect: (AiosTab) -> Unit) {
+    Surface(
+        color = AiosColors.paper.copy(alpha = 0.97f),
+        shadowElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            HorizontalDivider(
+                color = AiosColors.border,
+                thickness = 1.dp,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                AiosTab.entries.forEach { tab ->
+                    val selected = currentRoute == tab.route
+                    val scale by animateFloatAsState(
+                        targetValue = if (selected) 1.1f else 1f,
+                        animationSpec = AiosMotion.bouncy(),
+                        label = "tabIconScale",
+                    )
+                    val tint by animateColorAsState(
+                        targetValue = if (selected) AiosColors.accentStrong else AiosColors.muted,
+                        animationSpec = tween(200),
+                        label = "tabTint",
+                    )
+                    val interaction = remember { MutableInteractionSource() }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable(interactionSource = interaction, indication = null) { onSelect(tab) }
+                            .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(if (selected) AiosColors.accentSoft else Color.Transparent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                tab.icon,
+                                contentDescription = null,
+                                tint = tint,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .graphicsLayer {
+                                        scaleX = scale
+                                        scaleY = scale
+                                    },
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(tab.label, style = MaterialTheme.typography.labelMedium, color = tint)
+                    }
+                }
+            }
+        }
     }
 }

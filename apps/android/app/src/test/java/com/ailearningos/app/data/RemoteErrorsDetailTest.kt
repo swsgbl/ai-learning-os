@@ -51,4 +51,29 @@ class RemoteErrorsDetailTest {
         assertEquals("自定义", AppError(AppErrorKind.NETWORK, messageOverride = "自定义").userMessage)
         assertNull(null)
     }
+
+    // ---------- 只有「写给人看的中文」才透出 ----------
+
+    @Test
+    fun `框架自带的英文技术报错不透给用户`() {
+        // 未登录时课程接口 401：曾经把 Missing bearer token 原样画在首页上
+        val unauthorized = httpError(401, """{"detail":"Missing bearer token"}""").asAppError()
+        assertEquals(AppErrorKind.UNAUTHORIZED, unauthorized.kind)
+        assertEquals("登录状态已失效，请重新登录", unauthorized.userMessage)
+
+        assertEquals("当前账号没有权限执行该操作", httpError(403, """{"detail":"Not authenticated"}""").asAppError().userMessage)
+        assertEquals(
+            "服务暂时不可用，请稍后重试",
+            httpError(503, """{"detail":"Course generation requires a database"}""").asAppError().userMessage,
+        )
+        assertEquals("请求的内容不存在", httpError(404, """{"detail":"Not Found"}""").asAppError().userMessage)
+    }
+
+    @Test
+    fun `含汉字的服务端文案照旧透出`() {
+        val error = httpError(409, """{"detail":"概念 DAG 尚未发布，无法生成课程"}""").asAppError()
+
+        assertEquals(AppErrorKind.CONFLICT, error.kind)
+        assertEquals("概念 DAG 尚未发布，无法生成课程", error.userMessage)
+    }
 }

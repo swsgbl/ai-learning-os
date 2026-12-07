@@ -22,8 +22,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ailearningos.app.data.remote.AssessmentItemDto
+import com.ailearningos.app.ui.theme.AiosColors
 import com.ailearningos.app.ui.components.SectionCard
-import com.ailearningos.app.ui.theme.Subtle
 
 /**
  * 学习冲刺简版面板（M16-012，App/Web 同步）：合同确认 → 阶段推进 →
@@ -49,7 +49,7 @@ fun LearningSprintScreen(viewModel: LearningSprintViewModel) {
             Text(
                 "48 小时可验证闭环",
                 style = MaterialTheme.typography.labelMedium,
-                color = Subtle,
+                color = AiosColors.subtle,
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
@@ -62,11 +62,11 @@ fun LearningSprintScreen(viewModel: LearningSprintViewModel) {
             )
         }
         state.notice?.let { text ->
-            Text(text, style = MaterialTheme.typography.bodySmall, color = Subtle)
+            Text(text, style = MaterialTheme.typography.bodySmall, color = AiosColors.subtle)
         }
 
         when {
-            state.loading -> Text("正在加载学习合同…", color = Subtle)
+            state.loading -> Text("正在加载学习合同…", color = AiosColors.subtle)
             state.contracts.isEmpty() -> SectionCard(title = "学习冲刺") {
                 Text(
                     "还没有学习合同。在 Web 端「学习冲刺」页创建并确认合同后，" +
@@ -135,7 +135,7 @@ fun LearningSprintScreen(viewModel: LearningSprintViewModel) {
                             Text(
                                 "阶段已推进到「${SPRINT_PHASE_LABELS[result.sprintPhase] ?: result.sprintPhase}」",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Subtle,
+                                color = AiosColors.subtle,
                             )
                         }
                     }
@@ -161,7 +161,7 @@ private fun ContractSprintCard(
         Text(
             "${contract.targetOutcomes.size} 个能力目标 · ${contract.timeBudgetHours} 小时 · ${contract.passCriteria}",
             style = MaterialTheme.typography.bodySmall,
-            color = Subtle,
+            color = AiosColors.subtle,
         )
         if (contract.confirmedAt == null) {
             Button(onClick = onConfirm, enabled = !busy) { Text("确认合同") }
@@ -171,7 +171,7 @@ private fun ContractSprintCard(
             Text(
                 "合同已确认——在 Web 端构建蓝图并开始冲刺后，这里会展示进度。",
                 style = MaterialTheme.typography.bodySmall,
-                color = Subtle,
+                color = AiosColors.subtle,
             )
             return@SectionCard
         }
@@ -212,7 +212,7 @@ private fun ContractSprintCard(
             }
         }
         if (sprint.paused) {
-            Text("已暂停：${sprint.pauseReason}（学习证据保留）", style = MaterialTheme.typography.bodySmall, color = Subtle)
+            Text("已暂停：${sprint.pauseReason}（学习证据保留）", style = MaterialTheme.typography.bodySmall, color = AiosColors.subtle)
         }
     }
 }
@@ -245,7 +245,7 @@ private fun AssessmentItemView(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(item.stem, style = MaterialTheme.typography.bodyMedium)
-        Text("概念 ${item.conceptId} · ${item.questionType}", style = MaterialTheme.typography.labelSmall, color = Subtle)
+        Text("概念 ${item.conceptId} · ${item.questionType}", style = MaterialTheme.typography.labelSmall, color = AiosColors.subtle)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             item.options?.forEach { option ->
                 val selected = session.answers[item.itemId] == option.key
@@ -260,7 +260,7 @@ private fun AssessmentItemView(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("信心：", style = MaterialTheme.typography.labelSmall, color = Subtle, modifier = Modifier.padding(top = 10.dp))
+            Text("信心：", style = MaterialTheme.typography.labelSmall, color = AiosColors.subtle, modifier = Modifier.padding(top = 10.dp))
             (1..5).forEach { level ->
                 val selected = session.confidences[item.itemId] == level
                 FilterChip(

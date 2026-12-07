@@ -17,11 +17,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ailearningos.app.ui.theme.AiosColors
 import com.ailearningos.app.ui.components.SectionCard
 import com.ailearningos.app.ui.components.StatusRow
 import com.ailearningos.app.ui.session.SessionState
 import com.ailearningos.app.ui.session.SessionViewModel
-import com.ailearningos.app.ui.theme.Subtle
 
 /**
  * 治理 / 发布页（M12-05）：发布版本只读面。
@@ -68,7 +68,7 @@ fun GovernanceScreen(
 
         Text("治理 / 发布", style = MaterialTheme.typography.headlineSmall)
 
-        Text(accessText, style = MaterialTheme.typography.bodyMedium, color = Subtle)
+        Text(accessText, style = MaterialTheme.typography.bodyMedium, color = AiosColors.subtle)
 
         SectionCard(title = "发布版本") {
             when {

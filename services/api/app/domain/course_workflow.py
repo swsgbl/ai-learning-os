@@ -14,6 +14,18 @@ from app.domain.concept_dag import ConceptDag
 
 ASSESSMENT_KIND_TEMPLATE = "template"
 
+COURSE_TITLE_PREFIX = "定制课程 · "
+
+
+def course_paper_title(goal: str | None) -> str:
+    """课程生成的试卷标题。materialize 写入它；没有草稿关联的旧课程靠它回退认出（见 matches_course_title）。"""
+    return f"{COURSE_TITLE_PREFIX}{(goal or '练习')[:40]}"
+
+
+def matches_course_title(paper_title: str, draft_goal: str | None) -> bool:
+    """试卷标题是否就是这份课程草稿生成的标题（同一目标重新生成会得到同样的标题，调用方再取最新一份）。"""
+    return draft_goal is not None and paper_title == course_paper_title(draft_goal)
+
 
 class NoCompetencyMatch(Exception):
     """目标文本未匹配到任何概念（fail-closed，不生成空课程）。"""

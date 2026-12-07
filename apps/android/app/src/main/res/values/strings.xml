@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">砚席</string>
+
+    <!-- AI 讲师：前台媒体服务的通知栏与媒体会话 -->
+    <string name="narrator_channel">AI 讲师</string>
+    <string name="narrator_play">播放</string>
+    <string name="narrator_pause">暂停</string>
+    <string name="narrator_next">下一段</string>
+    <string name="narrator_previous">上一段</string>
 </resources>

@@ -2,6 +2,8 @@ package com.ailearningos.app.ui.create
 
 import com.ailearningos.app.core.AppError
 import com.ailearningos.app.core.AppErrorKind
+import com.ailearningos.app.data.local.CourseProgressStore
+import com.ailearningos.app.testutil.FakeCourseProgressStore
 import com.ailearningos.app.testutil.FakeSystemGateway
 import com.ailearningos.app.ui.common.ContentState
 import kotlinx.coroutines.Dispatchers
@@ -64,5 +66,35 @@ class CreateCourseViewModelTest {
         vm.generate()
         vm.materialize()
         assertEquals("paper_1", vm.state.value.createdPaper?.id)
+    }
+
+    @Test
+    fun `materialize 把新课程记成最近在学，首页会把它排在最前`() = runTest(dispatcher) {
+        val progress = FakeCourseProgressStore()
+        val vm = CreateCourseViewModel(FakeSystemGateway(), progress)
+        vm.onGoalChange("学 SQL")
+        vm.generate()
+
+        vm.materialize()
+
+        assertEquals("paper_1", progress.lastCourseId())
+        assertEquals(0, progress.chapterIndex("paper_1"))
+    }
+
+    @Test
+    fun `记不上位置也不影响课程已生成`() = runTest(dispatcher) {
+        val broken = object : CourseProgressStore {
+            override fun lastCourseId(): String? = null
+            override fun chapterIndex(paperId: String): Int = 0
+            override fun save(paperId: String, chapterIndex: Int): Unit = throw IllegalStateException("storage broken")
+        }
+        val vm = CreateCourseViewModel(FakeSystemGateway(), broken)
+        vm.onGoalChange("学 SQL")
+        vm.generate()
+
+        vm.materialize()
+
+        assertEquals("paper_1", vm.state.value.createdPaper?.id)
+        assertEquals(false, vm.state.value.materializing)
     }
 }

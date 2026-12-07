@@ -14,7 +14,7 @@ from app.repositories.memory import remaining_seconds
 router = APIRouter(prefix="/api/v1", tags=["papers"])
 
 
-def paper_out(paper: Paper, mine: bool = False) -> PaperOut:
+def paper_out(paper: Paper, mine: bool = False, is_course: bool | None = None) -> PaperOut:
     return PaperOut(
         id=paper.id,
         title=paper.title,
@@ -28,7 +28,22 @@ def paper_out(paper: Paper, mine: bool = False) -> PaperOut:
         tags=list(paper.tags),
         origin_url=paper.origin_url,
         mine=mine,
+        is_course=is_course,
     )
+
+
+async def _course_paper_ids(
+    request: Request, papers_with_owner: list[tuple[Paper, str | None]]
+) -> set[str]:
+    """这些试卷里哪些是定制课程（有学习视图与讲稿）。没有数据库 = 一个都不是。"""
+    sessionmaker = getattr(request.app.state, "sessionmaker", None)
+    if sessionmaker is None:
+        return set()
+    from app.api.routes.study import CoursePapers
+
+    async with sessionmaker() as session:
+        course_papers = await CoursePapers.load(session)
+    return {paper.id for paper, owner in papers_with_owner if course_papers.is_course(paper.id, paper.title, owner)}
 
 
 def exam_out(record: ExamSessionRecord, paper: Paper) -> ExamSessionOut:
@@ -64,7 +79,11 @@ async def list_papers(request: Request) -> list[PaperOut]:
     # M15-007: 附带归属——自有卷（materialize 的定制课程）mine=true，公共卷 false
     caller = current_owner_id(request)
     papers = await request.app.state.repository.list_papers_with_owner(owner_id=caller)
-    return [paper_out(paper, mine=(owner is not None and owner == caller)) for paper, owner in papers]
+    course_ids = await _course_paper_ids(request, papers)
+    return [
+        paper_out(paper, mine=(owner is not None and owner == caller), is_course=paper.id in course_ids)
+        for paper, owner in papers
+    ]
 
 
 @router.post("/papers/{paper_id}/exams", response_model=ExamSessionOut, status_code=201)
