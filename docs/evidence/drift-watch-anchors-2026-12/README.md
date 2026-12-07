@@ -265,3 +265,44 @@ healthy——**api 中断约 2–5 秒**；其余 6 个容器保持 8 小时前�
 - drift-watch：旧锚点 pass=26 fail=2（只有 api 的 tag / digest 不符）；本 PR 的锚点 pass=28 fail=0。
 
 **没有做的**：手机扬声器出来的声音要靠人耳确认——设备上没有可用的命令行录音工具。
+## 10. 第六次同步（2026-12-07）：api 切到 `m27-production-v1`（口述作答修复），只重建 api
+
+#557 修的是口述作答记错（`docs/evidence/voice-answer-option-keys-2026-12/README.md`）：四选项的题说「选 E」
+真的记成 E、判断题说「第一个」记成 A、网页端把「不对」判成「对」。合并后当天切换。
+
+| 服务 | tag | image ID | 构建时间（UTC） | 来源 |
+|---|---|---|---|---|
+| api | `aios/api:m27-production-v1` | `sha256:817d3f60e2573a1f0a0d784cfd4472e9d380ca737ab3d41a07e5510c84dad740` | 2026-12-07 04:27:20 | main `81ea2645`（#557 合并提交；镜像标签 `org.opencontainers.image.revision` = `81ea264543c…`、`/api/v1/version` → `81ea264`、运行中容器的 tag 与 digest 三处一致） |
+
+- api 相对 `m26`（`a4444642`）多出的合并：#543（上一批锚点）、#554（App 修复，只动 Android）、#556（发版，只动
+  Android 与 CHANGELOG）、#555（冒烟听写容错：`app/voice/audio_checks.py`）、#557（口述作答：
+  `api/routes/voice.py`、`domain/answer_normalizer.py`、`domain/intent_parser.py`）。compose 没有变。web 锚点不变。
+- 切换前的核对：镜像从一个干净的独立检出（`81ea2645`）构建；镜像里 `services/api/app` 的 200 个文件按 git blob id
+  与该提交逐个比对一致；用这个镜像起一次性容器跑 `tools/voice/smoke_local_voice.py`（真实引擎，默认句子）两轮全过，
+  听写与输入逐字一致；恢复预检 `verdict: healthy`。
+
+**切换**（CST）：pin 文件先备份到 `artifacts/ops/m27-production-cutover/<时间戳>/`（gitignored），只改
+`AIOS_IMAGE_TAG`，再 `up -d --no-build --pull never api`。12:30:05 开始，12:30:07 容器启动，随即 healthy——
+**api 中断约 2–5 秒**；其余 6 个容器没有重启。回滚：把该键改回 `m26-production-v1`，再跑同一条命令。
+
+**同一天早些时候的一次 api 重建（镜像不变）**：12:25 发布 v0.5.5 后，更新 pin 文件里的 `AIOS_LATEST_ANDROID_VERSION` /
+`_VERSION_CODE` / `_DOWNLOAD_URL` / `_DOWNLOAD_URL_FALLBACK` / `_SHA256` 五个键（改前备份在
+`artifacts/ops/android-v0.5.5-latest-app/<时间戳>/`），`up -d … api` 一次（12:25:09–12:25:11）让新值生效；
+本机与公网的 `/api/v1/meta/latest-app` 都是 0.5.5 / 21，sha256 与 Release 的 manifest 一致。
+**回退通道此时是空的**：`_DOWNLOAD_URL_FALLBACK` 按既定布局指向 AtomGit 的 v0.5.5 Release，而 AtomGit 上的这份资产
+要靠 AtomGit 接口上传（12-04 用的是用户当时提供的令牌），这次还没有传——该地址在补上之前是 404。主通道
+`https://ndtool.cn/android/ai-learning-os-0.5.5-release-signed.apk` 可下载（206，两端 sha256 一致）。
+
+**切换后的验证**：
+
+- 运行中容器的镜像 tag 与 image ID 都等于 `m27` 镜像；revision 标签 = `81ea264543c…`。
+- 本机与公网：`/health` 200，`/api/v1/version` → `"git_commit":"81ea264"`，`/api/v1/meta/latest-app` 仍是 0.5.5 / 21。
+- 朗读内容（公网入口）：整段 5.76 s、谱平坦度 0.0024；流式 5.92 s、0.0029、样本乱跳占比 0.06%、75 块全部偶数长度、
+  以结束标记结尾，ASR 听写与输入逐字一致。
+- drift-watch：旧锚点 pass=26 fail=2（只有 api 的 tag / digest 不符）；本 PR 的锚点 pass=28 fail=0。
+
+**没有做的**：
+
+- 口述作答的修复**没有在现网上实测**：仓库的验证账号在生产上没有可用试卷（生产不像测试库有 seed 卷，试卷是用户
+  自己生成的），要试就得在生产库里生成一场考试。这项修复的依据是路由级测试（内存库，15 个）、全量测试，
+  以及「镜像里的文件与合并提交逐个一致」。
