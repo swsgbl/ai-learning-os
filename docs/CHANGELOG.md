@@ -1,3 +1,15 @@
+## 发布 —— v0.6.0 已上线（GitHub Release + ndtool.cn），现网「最新版本」已指向它；真机门禁同日通过
+
+- **构建与签名**：发布 PR #567 六项检查全绿后合并（main `63fd6007`）；标签 `v0.6.0` → 工作流签名发布成功；
+  `ai-learning-os-0.6.0-release-signed.apk`（versionCode 23），v2+v3 签名，证书与 0.5.4–0.5.6 相同（覆盖安装成立）。
+- **分发**：`https://ndtool.cn/android/` 两端 sha256 一致；现网 `/api/v1/meta/latest-app` 与公网
+  `download-manifest.json` 都是 0.6.0 / 23（pin 切换只重建 api 约 1 秒）；回退地址指 GitHub Release。
+- **真机门禁**：`public_device_smoke` 在 Huawei MGA-AL00（Android 10）上 **passed，0 failures**——
+  覆盖安装、启动稳定、本包 0 crash / 0 ANR；门禁后实测正式包首页即纸墨「我的学习」，
+  「检查更新」如实回答已是最新。证据：`docs/evidence/android-v0.6.0-release-2026-12/README.md`。
+- **内容**：学习优先改版 + AI 讲师 + 一串真机抓到的修复（详见 `docs/evidence/app-redesign-2026-12/README.md`）；
+  正式包默认服务器地址 `https://ndtool.cn/aios/`（单常量可回退）。服务端已随 `m29-production-v1` 上线。
+
 ## 生产 —— api 切到 `m29-production-v1`（App 改版服务端：讲稿接口 + 课程标记 + 回写修复）
 
 - **api 切到 `m29-production-v1`**（main `85c3a26d`，#564 合并提交；镜像内改动文件与提交逐个比对一致；
