@@ -17,9 +17,11 @@ import pytest
 from app.voice.audio_checks import (
     JUMP_RATIO_LIMIT,
     JUMP_THRESHOLD,
+    TRANSCRIPT_SIMILARITY_LIMIT,
     large_jump_ratio,
     pcm16_samples,
     transcript_matches,
+    transcript_similarity,
     waveform_verdict,
     wrap_pcm16_wav,
 )
@@ -92,10 +94,27 @@ def test_thresholds_match_the_measurements_that_motivated_them() -> None:
         (SENTENCE, SENTENCE, True),
         (SENTENCE, SENTENCE.rstrip("。"), True),  # 听写常丢句末标点
         ("AI Learning OS 本地语音链路", "ai learning os 本地语音链路冒烟检查", True),  # 忽略大小写
-        (SENTENCE, "二分查找据数组的平均时间度是对数", False),  # 错字漏字：不算对得上
         ("", "随便什么", False),  # 期望为空：不算对得上（防空过）
         ("   ", "随便什么", False),
+        # 听错一两个字不算失败
+        (SENTENCE, "二分查找在一个已排序数组的平均时间复杂度是导数", True),  # 换一个字
+        (SENTENCE, "二分查找在一个已排序数组的平均时间复杂度对数", True),  # 漏一个字
+        # 字节错位的音频听写出来是残句（2026-12-07 实测的两条）：不算对得上
+        (SENTENCE, "二分查找据数组的平均时间度是对数", False),
+        (SENTENCE, "二分查找据数组其平均时间度弐对数", False),
+        (SENTENCE, "二分查找在一个已排序数组", False),  # 只有前半句
+        (SENTENCE, "今天天气不错", False),
     ],
 )
 def test_transcript_matches(expected: str, transcript: str, matches: bool) -> None:
     assert transcript_matches(expected, transcript) is matches
+
+
+def test_similarity_limit_sits_between_real_speech_and_misaligned_audio() -> None:
+    """下限取在两者之间：残句 0.77 不过（差 0.13），听错两个字 0.94 过（差 0.04）。"""
+    two_wrong = transcript_similarity(SENTENCE, "二分查找在一个已排序数组的平均时间复杂度是导数嗯")
+    residue = transcript_similarity(SENTENCE, "二分查找据数组的平均时间度是对数")
+    assert residue + 0.1 <= TRANSCRIPT_SIMILARITY_LIMIT <= two_wrong - 0.03
+    # 落在下限上算对得上（含等号）；差一个字就不算
+    assert transcript_matches("abcdefghij", "abcdefgxij") is True  # 相似度恰为 0.9
+    assert transcript_similarity("", "随便什么") == 0.0  # 期望为空：不给出相似度
