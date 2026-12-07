@@ -1,3 +1,13 @@
+## 生产 —— api 切到 `m29-production-v1`（App 改版服务端：讲稿接口 + 课程标记 + 回写修复）
+
+- **api 切到 `m29-production-v1`**（main `85c3a26d`，#564 合并提交；镜像内改动文件与提交逐个比对一致；
+  一次性容器 `/health` 200、版本 `85c3a26`、讲稿路由注册在案）。只重建 api，22:16:39–22:16:41（+08:00）完成，
+  公网 `/api/v1/version` = `85c3a26`；`latest-app` 仍是 0.5.6 / 22（等 0.6.0）。
+- 新增 `GET /papers/{id}/lecture`（模板或用户密钥 LLM 讲稿）；`PaperOut.is_course`；materialize 回写修复 +
+  课程卷元数据；模板讲稿不再念 JSON。
+- drift-watch 锚点同步：旧锚点 pass=26 fail=2（仅 api tag/digest），新锚点 pass=28 fail=0。
+- 证据：`docs/evidence/drift-watch-anchors-2026-12/README.md` §12。
+
 ## 改版 —— App 学习优先 + AI 讲师（PR 本条）
 
 - **App 全面改版**（`feat/app-learning-first-redesign`）：古典偏黄纸质主题（含深色）、苹果式动效；首页=我的学习
