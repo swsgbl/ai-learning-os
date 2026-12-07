@@ -1,3 +1,11 @@
+## 生产 —— web 切到 `m24-production-v1`（纸墨配色对齐 App）
+
+- **web 切到 `m24-production-v1`**（#565 的纸墨令牌 + PWA 图标重生成）。只重建 web。
+- **事故与修复**：第一次构建漏传 `NEXT_PUBLIC_BASE_PATH=/aios`，公共 Web 无样式约 15 分钟
+  （CSS 404），部署后真浏览器复验抓到并立即修复；修复后实测 body `rgb(243,233,210)` = 纸色令牌。
+- drift-watch 锚点同步：旧锚点 pass=26 fail=2（web tag/digest），新锚点 pass=28 fail=0。
+- 证据：`docs/evidence/drift-watch-anchors-2026-12/README.md` §13。
+
 ## 发布 —— v0.6.0 已上线（GitHub Release + ndtool.cn），现网「最新版本」已指向它；真机门禁同日通过
 
 - **构建与签名**：发布 PR #567 六项检查全绿后合并（main `63fd6007`）；标签 `v0.6.0` → 工作流签名发布成功；
