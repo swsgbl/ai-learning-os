@@ -1,8 +1,8 @@
 // M14-164：PWA 图标生成脚本（可重复执行，零外部依赖）。
 // 用途：生成 apps/web/public/icons/ 下的 4 枚 manifest 图标与
 // public/apple-touch-icon.png。视觉与现有砚席 theme 一致：
-//   porcelain #f6f5f1 底 + accent #0d5b55 圆角方砚体 + porcelain 墨堂
-//   + ink #191f1e 墨点（一方砚的几何抽象）。
+//   宣纸 #f3e9d2 底 + accent #0d5b55 圆角方砚体 + 宣纸墨堂
+//   + 暖墨 #2b2622 墨点（一方砚的几何抽象）。
 // 边界：
 //   - any 用途：内容占画布 ~67%，常规显示；
 //   - maskable 用途：全幅铺底色，内容收缩进中心 80% 安全区
@@ -21,9 +21,9 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ICONS_DIR = join(ROOT, "public", "icons");
 
 // 砚席 palette（与 src/app/globals.css 设计 token 一致）
-const PORCELAIN = [0xf6, 0xf5, 0xf1];
+const PAPER = [0xf3, 0xe9, 0xd2];
 const ACCENT = [0x0d, 0x5b, 0x55];
-const INK = [0x19, 0x1f, 0x1e];
+const INK = [0x2b, 0x26, 0x22];
 
 /** 有符号距离：点到圆角方边界（负=内部）。坐标均为 0..1 相对单位。 */
 function roundedRectSDF(x, y, cx, cy, half, radius) {
@@ -69,14 +69,14 @@ function renderInkstone(size, variant) {
     for (let px = 0; px < size; px++) {
       const x = (px + 0.5) / size;
       // 分层合成（后画的在上）：porcelain 底 → 砚体 → 墨堂 → 墨点
-      let color = PORCELAIN;
+      let color = PAPER;
       const stone = coverage(
         roundedRectSDF(x, y, 0.5, 0.5, scale, scale * 0.42),
         pixelStep,
       );
       if (stone > 0) color = mix(color, ACCENT, stone);
       const pool = coverage(circleSDF(x, y, 0.5, 0.52, scale * 0.47), pixelStep);
-      if (pool > 0) color = mix(color, PORCELAIN, pool);
+      if (pool > 0) color = mix(color, PAPER, pool);
       const inkDot = coverage(circleSDF(x, y, 0.5, 0.52, scale * 0.22), pixelStep);
       if (inkDot > 0) color = mix(color, INK, inkDot);
       const o = px * 4;

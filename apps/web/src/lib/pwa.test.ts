@@ -112,8 +112,8 @@ describe("manifest route 契约（app/manifest.ts default export）", () => {
     expect(manifest.id).toBe("/");
     expect(manifest.display).toBe("standalone");
     // 主题色与现有 viewport themeColor（砚席 porcelain 底）一致
-    expect(manifest.theme_color).toBe("#f6f5f1");
-    expect(manifest.background_color).toBe("#f6f5f1");
+    expect(manifest.theme_color).toBe("#f3e9d2");
+    expect(manifest.background_color).toBe("#f3e9d2");
     expect(Array.isArray(manifest.icons)).toBe(true);
   });
 

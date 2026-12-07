@@ -20,8 +20,8 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: PWA_START_URL,
     scope: PWA_SCOPE,
     display: "standalone",
-    background_color: "#f6f5f1",
-    theme_color: "#f6f5f1",
+    background_color: "#f3e9d2",
+    theme_color: "#f3e9d2",
     icons: [...PWA_MANIFEST_ICONS],
   };
 }
