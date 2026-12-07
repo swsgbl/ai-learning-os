@@ -59,6 +59,9 @@ interface AiosApi {
     @GET("api/v1/papers/{paperId}/study")
     suspend fun paperStudy(@Path("paperId") paperId: String): StudyViewDto
 
+    @GET("api/v1/papers/{paperId}/lecture")
+    suspend fun paperLecture(@Path("paperId") paperId: String): LectureDto
+
     @GET("api/v1/exams/history")
     suspend fun examHistory(): ExamHistoryOutDto
 

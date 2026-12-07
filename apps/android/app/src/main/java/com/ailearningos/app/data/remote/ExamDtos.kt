@@ -27,6 +27,8 @@ data class PaperResponse(
     @SerialName("origin_url") val originUrl: String? = null,
     /** M15-007: 自有卷（materialize 定制课程）= true；公共卷 = false */
     val mine: Boolean = false,
+    /** 是不是定制课程（有学习视图与讲稿）；null = 服务端没有判定（旧版服务端） */
+    @SerialName("is_course") val isCourse: Boolean? = null,
 )
 
 // ---------- 考试会话 ----------

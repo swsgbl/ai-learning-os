@@ -16,12 +16,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,9 +44,14 @@ import com.ailearningos.app.data.model.SearchResultItem
 import com.ailearningos.app.ui.common.EmptyView
 import com.ailearningos.app.ui.common.ErrorView
 import com.ailearningos.app.ui.common.LoadingView
+import com.ailearningos.app.ui.components.AiosTopBar
+import com.ailearningos.app.ui.components.MicWithPulse
 import com.ailearningos.app.ui.components.SectionCard
+import com.ailearningos.app.ui.theme.AiosColors
 import com.ailearningos.app.ui.components.StatusRow
-import com.ailearningos.app.ui.theme.Subtle
+import com.ailearningos.app.ui.voice.SpeechInputStatus
+import com.ailearningos.app.ui.voice.SpeechInputViewModel
+import com.ailearningos.app.ui.voice.rememberSpeechInput
 
 /**
  * 搜索页（M12-04）：注册表概览 → 输入查询 → 预览计划 / 执行搜索 → 结果与回查。
@@ -52,8 +60,31 @@ import com.ailearningos.app.ui.theme.Subtle
  * 原样来自服务端；零结果如实显示空态；错误不静默、不虚报成功。
  */
 @Composable
-fun SearchScreen(viewModel: SearchViewModel) {
+fun SearchScreen(
+    viewModel: SearchViewModel,
+    speechViewModel: SpeechInputViewModel,
+    initialQuery: String,
+    onBack: () -> Unit,
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val speech by speechViewModel.state.collectAsStateWithLifecycle()
+    val mic = rememberSpeechInput(speechViewModel)
+
+    LaunchedEffect(Unit) {
+        // 首页搜索框带进来的词（包括语音搜索说出来的那句）：直接搜
+        if (initialQuery.isNotBlank()) {
+            viewModel.setQueryInput(initialQuery)
+            viewModel.search()
+        }
+        // 搜索页里的麦克风：听到的话填进查询并搜索
+        speechViewModel.results.collect { heard ->
+            viewModel.setQueryInput(heard)
+            viewModel.search()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { speechViewModel.cancel() }
+    }
 
     // 委托属性不能 smart cast：先取局部 val 再进 LazyColumn builder
     val plan = state.plan
@@ -65,9 +96,29 @@ fun SearchScreen(viewModel: SearchViewModel) {
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { Text("搜索", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 12.dp)) }
-        item { ProvidersCard(state, onRetry = viewModel::loadProviders) }
-        item { QueryCard(state, viewModel) }
+        item { AiosTopBar(title = "搜索", onBack = onBack) }
+        item {
+            QueryCard(
+                state = state,
+                viewModel = viewModel,
+                listening = speech.status == SpeechInputStatus.Recording,
+                micEnabled = speech.status != SpeechInputStatus.Transcribing,
+                onMic = mic.tap,
+            )
+        }
+        speech.notice?.let { notice ->
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        notice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AiosColors.warn,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = speechViewModel::clearNotice) { Text("知道了", color = AiosColors.accentStrong) }
+                }
+            }
+        }
         if (plan != null) {
             item { PlanCard(plan) }
         }
@@ -92,6 +143,7 @@ fun SearchScreen(viewModel: SearchViewModel) {
             item { ErrorView(message = searchError, onRetry = viewModel::search) }
         }
         item { RecordCard(state, viewModel) }
+        item { ProvidersCard(state, onRetry = viewModel::loadProviders) }
         item { SpacerBottom() }
     }
 }
@@ -115,7 +167,7 @@ private fun ProvidersCard(state: SearchUiState, onRetry: () -> Unit) {
                 Text(
                     "不可用的源会被跳过并说明原因；是否访问云端由服务端配置决定。",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Subtle,
+                    color = AiosColors.subtle,
                 )
             }
         }
@@ -145,7 +197,7 @@ private fun ProviderRow(entry: SearchProviderEntry) {
             Text(
                 entry.unavailableReason,
                 style = MaterialTheme.typography.bodySmall,
-                color = Subtle,
+                color = AiosColors.subtle,
             )
         }
     }
@@ -154,7 +206,13 @@ private fun ProviderRow(entry: SearchProviderEntry) {
 // ---------- 查询输入 ----------
 
 @Composable
-private fun QueryCard(state: SearchUiState, viewModel: SearchViewModel) {
+private fun QueryCard(
+    state: SearchUiState,
+    viewModel: SearchViewModel,
+    listening: Boolean,
+    micEnabled: Boolean,
+    onMic: () -> Unit,
+) {
     SectionCard(title = "查询") {
         OutlinedTextField(
             value = state.queryInput,
@@ -162,6 +220,9 @@ private fun QueryCard(state: SearchUiState, viewModel: SearchViewModel) {
             modifier = Modifier.fillMaxWidth(),
             placeholder = { Text("如：2024 清华大学 高等数学 选择题") },
             singleLine = true,
+            trailingIcon = {
+                IconButton(onClick = onMic, enabled = micEnabled) { MicWithPulse(active = listening) }
+            },
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FilledTonalButton(
@@ -223,7 +284,7 @@ private fun PlanCard(plan: SearchPlan) {
                         )
                     }
                     if (!item.enabled && !item.unavailableReason.isNullOrEmpty()) {
-                        Text(item.unavailableReason, style = MaterialTheme.typography.bodySmall, color = Subtle)
+                        Text(item.unavailableReason, style = MaterialTheme.typography.bodySmall, color = AiosColors.subtle)
                     }
                 }
             }
@@ -265,12 +326,12 @@ private fun ResultCard(item: SearchResultItem) {
                 item.authority?.let { append("·${authorityLabel(it)}") }
             },
             style = MaterialTheme.typography.bodySmall,
-            color = Subtle,
+            color = AiosColors.subtle,
         )
         Text(
             "排序理由：${item.rankReason}",
             style = MaterialTheme.typography.bodySmall,
-            color = Subtle,
+            color = AiosColors.subtle,
         )
         SourceUrlRow(item.url)
     }
@@ -282,7 +343,7 @@ private fun SkippedCard(skipped: List<com.ailearningos.app.data.model.SearchSkip
         skipped.forEach { entry ->
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(entry.provider, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                Text("原因：${entry.reason}", style = MaterialTheme.typography.bodySmall, color = Subtle)
+                Text("原因：${entry.reason}", style = MaterialTheme.typography.bodySmall, color = AiosColors.subtle)
             }
         }
     }
@@ -334,7 +395,7 @@ private fun RecordBody(record: SearchRecord) {
         if (record.skipped.isNotEmpty()) {
             Text("被跳过的源", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             record.skipped.forEach { entry ->
-                Text("${entry.provider}：${entry.reason}", style = MaterialTheme.typography.bodySmall, color = Subtle)
+                Text("${entry.provider}：${entry.reason}", style = MaterialTheme.typography.bodySmall, color = AiosColors.subtle)
             }
         }
         if (record.results.isNotEmpty()) {
@@ -346,13 +407,13 @@ private fun RecordBody(record: SearchRecord) {
                     Text(
                         "${item.provider}·排序理由：${item.rankReason}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Subtle,
+                        color = AiosColors.subtle,
                     )
                     SourceUrlRow(item.url)
                 }
             }
         } else {
-            Text("该次搜索没有结果。", style = MaterialTheme.typography.bodySmall, color = Subtle)
+            Text("该次搜索没有结果。", style = MaterialTheme.typography.bodySmall, color = AiosColors.subtle)
         }
     }
 }
@@ -378,7 +439,7 @@ private fun SourceUrlRow(url: String) {
         Column(modifier = Modifier.weight(1f)) {
             val lines = ResultUrlPolicy.wrapForDisplay(url)
             if (lines.isEmpty()) {
-                Text("（来源链接缺失）", style = MaterialTheme.typography.bodySmall, color = Subtle)
+                Text("（来源链接缺失）", style = MaterialTheme.typography.bodySmall, color = AiosColors.subtle)
             } else {
                 lines.forEach { line ->
                     Text(
@@ -392,7 +453,7 @@ private fun SourceUrlRow(url: String) {
                 Text(
                     "链接未通过安全校验（${urlProblemLabel(validation.problem)}），已禁用打开。",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Subtle,
+                    color = AiosColors.subtle,
                 )
             }
         }

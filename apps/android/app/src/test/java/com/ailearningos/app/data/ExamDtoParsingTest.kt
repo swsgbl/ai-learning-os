@@ -12,6 +12,7 @@ import com.ailearningos.app.data.remote.toDomain
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,6 +55,22 @@ class ExamDtoParsingTest {
             )
         }.exceptionOrNull()
         assertTrue("缺少 duration_minutes 应解析失败", error is SerializationException)
+    }
+
+    @Test
+    fun `paper course flag is read when present and falls back when an older server omits it`() {
+        fun paper(id: String, title: String, extra: String) = AiosJson.decodeFromString<PaperResponse>(
+            """{"id":"$id","title":"$title","subtitle":"","source":"x","subject":"math","difficulty":"core",
+                "duration_minutes":10,"mine":true$extra}""",
+        ).toDomain()
+
+        assertTrue(paper("c1", "随便什么标题", ""","is_course":true""").isCustomCourse)
+        assertFalse("服务端说不是课程就不是", paper("p1", "定制课程 · 导入的卷", ""","is_course":false""").isCustomCourse)
+
+        // 旧版服务端不带这个字段：按课程生成写入的标题前缀回退
+        assertNull(paper("c9", "定制课程 · SQL", "").isCourse)
+        assertTrue(paper("c9", "定制课程 · SQL", "").isCustomCourse)
+        assertFalse(paper("p9", "算法复杂度入门", "").isCustomCourse)
     }
 
     // ---------- 考试会话 ----------

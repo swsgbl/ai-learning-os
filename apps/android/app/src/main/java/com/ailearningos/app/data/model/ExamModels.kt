@@ -24,7 +24,23 @@ data class PaperSummary(
     val originUrl: String?,
     /** M15-007: 自有卷（我的定制课程）= true */
     val mine: Boolean = false,
-)
+    /** 是不是定制课程（由课程草稿生成，有学习视图与讲稿）；null = 服务端没有判定 */
+    val isCourse: Boolean? = null,
+) {
+    /**
+     * 首页「我的课程」只放定制课程：自有卷不全是课程（导入卷、其它入口生成的卷）。
+     * 旧版服务端不带 is_course 时按标题前缀回退（课程生成统一写「定制课程 · 目标」）。
+     */
+    val isCustomCourse: Boolean
+        get() = isCourse ?: title.startsWith(CUSTOM_COURSE_TITLE_PREFIX)
+
+    /** 给人看的名字：定制课程的试卷标题带「定制课程 · 」前缀，界面上不重复它 */
+    val displayName: String
+        get() = title.removePrefix(CUSTOM_COURSE_TITLE_PREFIX).ifBlank { title }
+}
+
+/** 课程生成（course_workflow.materialize）写入试卷标题的前缀 */
+const val CUSTOM_COURSE_TITLE_PREFIX = "定制课程 · "
 
 data class QuestionOption(
     val key: String,

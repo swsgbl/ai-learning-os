@@ -22,9 +22,11 @@ import com.ailearningos.app.data.VoiceGateway
 import com.ailearningos.app.data.VoiceRepository
 import com.ailearningos.app.data.local.DataStoreExamResumeStore
 import com.ailearningos.app.data.local.DataStoreSettingsStore
+import com.ailearningos.app.data.local.PrefsCourseProgressStore
 import com.ailearningos.app.data.local.DataStoreVoiceResumeStore
 import com.ailearningos.app.data.local.ExamResumeStore
 import com.ailearningos.app.data.local.KeystoreTokenStore
+import com.ailearningos.app.data.local.CourseProgressStore
 import com.ailearningos.app.data.local.CredentialVault
 import com.ailearningos.app.data.local.KeystoreCredentialVault
 import com.ailearningos.app.data.local.SettingsStore
@@ -34,6 +36,12 @@ import com.ailearningos.app.voice.AndroidWavCaptureEngine
 import com.ailearningos.app.voice.AndroidWavPlaybackEngine
 import com.ailearningos.app.voice.AudioCaptureEngine
 import com.ailearningos.app.voice.AudioPlaybackEngine
+import com.ailearningos.app.narration.AndroidAudioFocus
+import com.ailearningos.app.narration.Narrator
+import com.ailearningos.app.narration.NarratorServiceController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /**
  * 手工依赖装配（M12-01 不引入 DI 框架）。
@@ -62,6 +70,9 @@ class AppContainer(context: Context) {
 
     /** 语音陪练恢复槽：本地只保存 session_id/exam_id，不保存音频/transcript/判分 */
     val voiceResumeStore: VoiceResumeStore = DataStoreVoiceResumeStore(context.applicationContext)
+
+    /** 学习位置（上次打开的课程、读到第几章）：纯 UI 便利，不是真相源 */
+    val courseProgressStore: CourseProgressStore = PrefsCourseProgressStore(context.applicationContext)
 
     private val tokenCache = SessionTokenCache(tokenStore)
 
@@ -96,4 +107,19 @@ class AppContainer(context: Context) {
 
     /** 播报播放：以服务端 WAV header 的采样率/声道为准 */
     val audioPlaybackEngine: AudioPlaybackEngine = AndroidWavPlaybackEngine()
+
+    /** 应用级作用域：AI 讲师的朗读不跟着页面走 */
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /**
+     * AI 讲师（全局朗读器）：应用级单例，任何页面都能把内容交给它；退到后台、锁屏继续讲
+     * （由前台媒体服务承接）。与语音陪练共用同一个播放引擎——两边不同时出声。
+     */
+    val narrator: Narrator = Narrator(
+        voice = voiceGateway,
+        playback = audioPlaybackEngine,
+        focus = AndroidAudioFocus(appContext),
+        service = NarratorServiceController(appContext),
+        scope = appScope,
+    )
 }

@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ailearningos.app.BuildConfig
 import com.ailearningos.app.core.BaseUrlValidation
 import com.ailearningos.app.data.remote.LlmProfile
+import com.ailearningos.app.ui.theme.AiosColors
 import com.ailearningos.app.ui.common.ContentState
 import com.ailearningos.app.ui.common.ContentStateView
 import com.ailearningos.app.ui.components.SectionCard
@@ -49,8 +50,6 @@ import com.ailearningos.app.ui.components.statusColor
 import com.ailearningos.app.ui.home.HomeViewModel
 import com.ailearningos.app.ui.session.SessionState
 import com.ailearningos.app.ui.session.SessionViewModel
-import com.ailearningos.app.ui.theme.Subtle
-import com.ailearningos.app.ui.theme.Warn
 
 /** M15-025 设置子页（菜单式结构：根列表点击进入子页，返回键回根） */
 private enum class SettingsPage {
@@ -82,6 +81,8 @@ fun SettingsScreen(
     val sessionState by sessionViewModel.state.collectAsStateWithLifecycle()
     val sessionNotice by sessionViewModel.notice.collectAsStateWithLifecycle()
     val homeState = homeViewModel?.state?.collectAsStateWithLifecycle()?.value
+    // 隐私路由是账号级接口：没登录（或后端未开登录）时不存在「登录失效」这回事
+    val signedIn = sessionState is SessionState.Authenticated || sessionState == SessionState.AuthDisabled
 
     var page by remember { mutableStateOf(SettingsPage.ROOT) }
     BackHandler(enabled = page != SettingsPage.ROOT) { page = SettingsPage.ROOT }
@@ -129,7 +130,11 @@ fun SettingsScreen(
             }
 
             SettingsPage.PRIVACY -> SubPage(title = "隐私路由", onBack = { page = SettingsPage.ROOT }) {
-                PrivacySection(state = state, onRetry = settingsViewModel::refreshPrivacy)
+                PrivacySection(
+                    state = state,
+                    authenticated = signedIn,
+                    onRetry = settingsViewModel::refreshPrivacy,
+                )
             }
 
             SettingsPage.API_STATUS -> SubPage(title = "API 状态", onBack = { page = SettingsPage.ROOT }) {
@@ -137,6 +142,7 @@ fun SettingsScreen(
                     ApiStatusSection(
                         homeViewModel = homeViewModel,
                         homeState = homeState,
+                        authenticated = signedIn,
                     )
                 }
             }
@@ -174,7 +180,7 @@ private fun SettingsRootPage(
     onOpenGovernance: () -> Unit,
     onOpenPage: (SettingsPage) -> Unit,
 ) {
-    Text("设置", style = MaterialTheme.typography.titleLarge)
+    Text("我的", style = MaterialTheme.typography.headlineMedium)
 
     SessionCard(
         state = sessionState,
@@ -202,7 +208,8 @@ private fun SettingsRootPage(
         HorizontalDivider()
         MenuRow(
             title = "API 地址",
-            subtitle = state.effectiveBaseUrl ?: "未配置（使用默认调试地址）",
+            subtitle = state.effectiveBaseUrl
+                ?: if (state.allowInsecureHttp) "未配置（使用默认调试地址）" else "官方服务器（默认）",
             onClick = { onOpenPage(SettingsPage.API_ADDRESS) },
         )
         HorizontalDivider()
@@ -234,19 +241,11 @@ private fun SettingsRootPage(
             onClick = { onOpenPage(SettingsPage.UPDATE) },
         )
         HorizontalDivider()
-        MenuRow(
-            title = "数据与安全",
-            subtitle = "令牌存储与边界说明",
-            onClick = { onOpenPage(SettingsPage.SECURITY) },
-        )
-    }
-
-    if (!authenticated && sessionState != SessionState.AuthDisabled) {
-        Text(
-            "登录后可配置个人 AI 密钥（多厂商切换）。",
-            style = MaterialTheme.typography.bodySmall,
-            color = Subtle,
-        )
+            MenuRow(
+                title = "数据与安全",
+                subtitle = "令牌存储与边界说明",
+                onClick = { onOpenPage(SettingsPage.SECURITY) },
+            )
     }
 }
 
@@ -288,9 +287,9 @@ private fun MenuRow(
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
             )
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Subtle)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = AiosColors.subtle)
         }
-        Text("›", style = MaterialTheme.typography.titleLarge, color = Subtle)
+        Text("›", style = MaterialTheme.typography.titleLarge, color = AiosColors.subtle)
     }
 }
 
@@ -362,12 +361,12 @@ private fun AiKeysPage(
     Text(
         "判分即时走「使用中」的厂商；不配置则用服务端默认模型。点击厂商展开配置。",
         style = MaterialTheme.typography.bodySmall,
-        color = Subtle,
+        color = AiosColors.subtle,
     )
 
     when (val keys = state.myAiKeys) {
-        is ContentState.Error -> Text(keys.message, color = Warn, style = MaterialTheme.typography.bodySmall)
-        is ContentState.Loading -> Text("加载中…", style = MaterialTheme.typography.bodySmall, color = Subtle)
+        is ContentState.Error -> Text(keys.message, color = AiosColors.warn, style = MaterialTheme.typography.bodySmall)
+        is ContentState.Loading -> Text("加载中…", style = MaterialTheme.typography.bodySmall, color = AiosColors.subtle)
         else -> {}
     }
 
@@ -455,7 +454,7 @@ private fun PresetRow(
                         else -> preset.endpoint.ifBlank { "填写密钥后可随时切换到该厂商" }
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (activeProfile != null) MaterialTheme.colorScheme.primary else Subtle,
+                    color = if (activeProfile != null) MaterialTheme.colorScheme.primary else AiosColors.subtle,
                 )
             }
             StatusBadge(
@@ -465,7 +464,7 @@ private fun PresetRow(
                     else -> "未配置"
                 },
             )
-            Text(if (expanded) "收起 ▲" else "配置 ▼", style = MaterialTheme.typography.bodySmall, color = Subtle)
+            Text(if (expanded) "收起 ▲" else "配置 ▼", style = MaterialTheme.typography.bodySmall, color = AiosColors.subtle)
         }
 
         if (activeProfile != null || matched.isNotEmpty()) {
@@ -512,7 +511,7 @@ private fun ConfiguredProfileBody(
             Text(
                 listOfNotNull(profile.model, "····" + profile.last4).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
-                color = if (profile.active) MaterialTheme.colorScheme.primary else Subtle,
+                color = if (profile.active) MaterialTheme.colorScheme.primary else AiosColors.subtle,
             )
         }
         if (!profile.active) {
@@ -528,7 +527,7 @@ private fun StatusBadge(text: String) {
     val (bg, fg) = when (text) {
         "使用中" -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.primary
         "已配置" -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
-        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f) to Subtle
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f) to AiosColors.subtle
     }
     Text(
         text,
@@ -601,16 +600,16 @@ private fun PresetConfigForm(
         }
         when (val models = modelsState) {
             is ContentState.Loading -> if (showModelPicker) {
-                Text("正在获取模型列表…", style = MaterialTheme.typography.bodySmall, color = Subtle)
+                Text("正在获取模型列表…", style = MaterialTheme.typography.bodySmall, color = AiosColors.subtle)
             }
 
             is ContentState.Error -> if (showModelPicker) {
-                Text(models.message, style = MaterialTheme.typography.bodySmall, color = Warn)
+                Text(models.message, style = MaterialTheme.typography.bodySmall, color = AiosColors.warn)
             }
 
             is ContentState.Success -> if (showModelPicker && models.value.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("选择模型：", style = MaterialTheme.typography.bodySmall, color = Subtle)
+                    Text("选择模型：", style = MaterialTheme.typography.bodySmall, color = AiosColors.subtle)
                     models.value.take(8).forEach { name ->
                         TextButton(
                             onClick = { modelInput = name; showModelPicker = false; onModelPicked() },
@@ -621,7 +620,7 @@ private fun PresetConfigForm(
                         Text(
                             "共 ${models.value.size} 个，其余可手动输入",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Subtle,
+                            color = AiosColors.subtle,
                         )
                     }
                 }
@@ -657,7 +656,7 @@ private fun ApiAddressSection(
             StatusRow("当前生效", state.effectiveBaseUrl.orEmpty())
         } else {
             Text(
-                "尚未配置，将使用默认调试地址。",
+                if (state.allowInsecureHttp) "尚未配置，将使用默认调试地址。" else "尚未配置，将连接官方服务器。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -687,7 +686,7 @@ private fun ApiAddressSection(
                     color = if (state.validation is BaseUrlValidation.Invalid) {
                         MaterialTheme.colorScheme.error
                     } else {
-                        Subtle
+                        AiosColors.subtle
                     },
                 )
             },
@@ -713,14 +712,22 @@ private fun ApiAddressSection(
         }
 
         state.notice?.let { notice ->
-            Text(notice, style = MaterialTheme.typography.bodySmall, color = Warn)
+            Text(notice, style = MaterialTheme.typography.bodySmall, color = AiosColors.warn)
         }
     }
 }
 
 @Composable
-private fun PrivacySection(state: SettingsUiState, onRetry: () -> Unit) {
+private fun PrivacySection(state: SettingsUiState, authenticated: Boolean, onRetry: () -> Unit) {
     SectionCard(title = "隐私路由") {
+        if (!authenticated && state.privacy !is ContentState.Success) {
+            Text(
+                "登录后可查看账号的隐私路由。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            return@SectionCard
+        }
         ContentStateView(
             state = state.privacy,
             onRetry = onRetry,
@@ -743,6 +750,7 @@ private fun PrivacySection(state: SettingsUiState, onRetry: () -> Unit) {
 private fun ApiStatusSection(
     homeViewModel: HomeViewModel,
     homeState: ContentState<com.ailearningos.app.ui.home.HomeSnapshot>,
+    authenticated: Boolean,
 ) {
     LaunchedEffect(Unit) { homeViewModel.refresh() }
     SectionCard(title = "API 状态") {
@@ -766,11 +774,20 @@ private fun ApiStatusSection(
                         StatusRow("上下文出站云端", if (privacy.value.sendsContextToCloud) "是" else "否")
                     }
 
-                    is ContentState.Error -> Text(
-                        privacy.message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                    // 未登录时隐私路由必然 401：如实说「没登录」，不说「登录失效」
+                    is ContentState.Error -> if (authenticated) {
+                        Text(
+                            privacy.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    } else {
+                        Text(
+                            "隐私路由：未登录（登录后检测账号连接）",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
 
                     is ContentState.Loading -> Text(
                         "隐私路由读取中…",
@@ -815,7 +832,7 @@ private fun UpdateSection(
             is ContentState.Empty -> Text(
                 "手动检查应用更新；需要已连接服务器。",
                 style = MaterialTheme.typography.bodySmall,
-                color = Subtle,
+                color = AiosColors.subtle,
             )
 
             is ContentState.Loading -> Text("正在检查更新…", style = MaterialTheme.typography.bodyMedium)
@@ -823,14 +840,14 @@ private fun UpdateSection(
             is ContentState.Error -> Text(
                 check.message,
                 style = MaterialTheme.typography.bodyMedium,
-                color = Warn,
+                color = AiosColors.warn,
             )
 
             is ContentState.Success -> when (val result = check.value) {
                 is UpdateCheckResult.NotConfigured -> Text(
                     "服务端未配置版本信息（自托管服务器可在部署时注入）。",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Subtle,
+                    color = AiosColors.subtle,
                 )
 
                 is UpdateCheckResult.UpToDate -> Text(
@@ -854,7 +871,7 @@ private fun UpdateSection(
                                 Text(
                                     "下载在后台进行，完成后可直接应用内安装（无需跳浏览器）。",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Subtle,
+                                    color = AiosColors.subtle,
                                 )
                             } else {
                                 Button(onClick = { onOpenUpdateUrl(result.downloadUrl) }) {
@@ -872,7 +889,7 @@ private fun UpdateSection(
                             Text(
                                 if (hasProgress) "正在后台下载 ${apk.progressPercent}%…" else "正在后台下载…",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Subtle,
+                                color = AiosColors.subtle,
                             )
                         }
 
@@ -889,7 +906,7 @@ private fun UpdateSection(
                                 "新版本已下载校验完成，点击后系统将确认安装；" +
                                     "首次需允许本应用「安装未知应用」（仅需一次）。",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Subtle,
+                                color = AiosColors.subtle,
                             )
                         }
 
@@ -897,7 +914,7 @@ private fun UpdateSection(
                             Text(
                                 "自动更新失败：${apk.message}",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Warn,
+                                color = AiosColors.warn,
                             )
                         }
                     }
@@ -928,13 +945,14 @@ private fun SecuritySection() {
             style = MaterialTheme.typography.bodyMedium,
         )
         Text(
-            "应用不保存密码；退出登录只清理本机令牌与用户状态。",
+            "不勾选「记住密码」时，应用不保存密码；勾选后密码经 Android Keystore 加密保存在本机，" +
+                "退出登录不会清除它，取消勾选即清除。退出登录只清理本机令牌与用户状态。",
             style = MaterialTheme.typography.bodyMedium,
         )
         Text(
             "调试与发布构建对 API 地址的协议要求不同：发布构建强制 https。",
             style = MaterialTheme.typography.bodySmall,
-            color = Subtle,
+            color = AiosColors.subtle,
         )
     }
 }

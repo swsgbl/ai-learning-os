@@ -7,7 +7,10 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.ailearningos.app.ui.learning.LearningSprintViewModel
 import com.ailearningos.app.ui.learning.TextbookViewModel
-import com.ailearningos.app.ui.study.StudyModeViewModel
+import com.ailearningos.app.ui.home.LearnViewModel
+import com.ailearningos.app.ui.narration.LectureViewModel
+import com.ailearningos.app.ui.study.CourseViewModel
+import com.ailearningos.app.ui.voice.SpeechInputViewModel
 import com.ailearningos.app.ui.progress.ProgressViewModel
 import com.ailearningos.app.ui.create.CreateCourseViewModel
 import com.ailearningos.app.ui.exam.ExamEntry
@@ -49,8 +52,26 @@ class AiosViewModelFactory(
                 system = container.systemGateway,
             ) as T
 
-            modelClass.isAssignableFrom(StudyModeViewModel::class.java) -> StudyModeViewModel(
+            modelClass.isAssignableFrom(LearnViewModel::class.java) -> LearnViewModel(
+                exam = container.examGateway,
+                voiceResumeStore = container.voiceResumeStore,
+                progress = container.courseProgressStore,
+            ) as T
+
+            modelClass.isAssignableFrom(CourseViewModel::class.java) -> CourseViewModel(
                 exams = container.examGateway,
+                progress = container.courseProgressStore,
+            ) as T
+
+            modelClass.isAssignableFrom(LectureViewModel::class.java) -> LectureViewModel(
+                exams = container.examGateway,
+                narrator = container.narrator,
+            ) as T
+
+            modelClass.isAssignableFrom(SpeechInputViewModel::class.java) -> SpeechInputViewModel(
+                voice = container.voiceGateway,
+                capture = container.audioCaptureEngine,
+                narrator = container.narrator,
             ) as T
 
             modelClass.isAssignableFrom(ProgressViewModel::class.java) -> ProgressViewModel(
@@ -60,6 +81,7 @@ class AiosViewModelFactory(
 
             modelClass.isAssignableFrom(CreateCourseViewModel::class.java) -> CreateCourseViewModel(
                 system = container.systemGateway,
+                progress = container.courseProgressStore,
             ) as T
 
             modelClass.isAssignableFrom(SettingsViewModel::class.java) -> SettingsViewModel(
@@ -100,6 +122,7 @@ class AiosViewModelFactory(
                 capture = container.audioCaptureEngine,
                 playback = container.audioPlaybackEngine,
                 entry = voiceEntry(handle),
+                narrator = container.narrator,
             ) as T
 
             modelClass.isAssignableFrom(SearchViewModel::class.java) -> SearchViewModel(
@@ -125,14 +148,14 @@ class AiosViewModelFactory(
         }
     }
 
-    /** 语音页入口：会话恢复路由带 sessionId，按试卷开新带 paperId，tab 无参进 Picker */
+    /** 语音页入口：会话恢复路由带 sessionId，按试卷开新带 paperId（没有独立语音标签，二者必居其一） */
     private fun voiceEntry(handle: SavedStateHandle): VoiceEntry {
         val sessionId = handle.get<String>(KEY_SESSION_ID)
         val paperId = handle.get<String>(KEY_PAPER_ID)
         return when {
             !sessionId.isNullOrBlank() -> VoiceEntry.Resume(sessionId)
             !paperId.isNullOrBlank() -> VoiceEntry.Start(paperId)
-            else -> VoiceEntry.Picker
+            else -> throw IllegalArgumentException("VoiceViewModel 需要 sessionId 或 paperId 路由参数")
         }
     }
 

@@ -12,6 +12,13 @@
          「安装未知应用」；未授权时引导设置页，绝不绕过） -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- AI 讲师后台朗读：前台媒体服务（退到后台 / 锁屏继续讲）+ 通知栏控制 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 屏幕关了也要讲完这一段：播放期间持有部分唤醒锁 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <application
         android:name=".AiosApplication"
         android:allowBackup="false"
@@ -19,6 +26,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
+        android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.AiosApp">
 
         <activity
@@ -30,6 +38,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- AI 讲师：媒体播放类型的前台服务，只在本应用内启动 -->
+        <service
+            android:name=".narration.NarratorService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <!-- M21 应用内自更新：仅暴露 cache/updates/ 下已通过 SHA-256 校验的 APK -->
         <provider

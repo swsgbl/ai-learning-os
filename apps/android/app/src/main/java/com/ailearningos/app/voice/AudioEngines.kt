@@ -12,7 +12,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -37,6 +40,13 @@ interface AudioCaptureEngine {
 
     /** 是否正在采集（用户可见的录音状态数据源） */
     val isActive: Boolean
+
+    /**
+     * 放弃正在进行的采集并归还设备，不要结果。页面中途离开时必须调用——
+     * 只取消协程收不掉录音：麦克风会一直开着、旧的声音会并进下一段。
+     * 不是挂起函数（页面销毁后 ViewModel 的作用域已经取消，释放设备得有人做）；没在录时什么都不做。
+     */
+    fun cancel()
 }
 
 /**
@@ -193,55 +203,73 @@ class AndroidWavCaptureEngine(
     @Volatile
     private var collecting = false
 
+    private var reader: Thread? = null
+
     private val buffer = ArrayList<ByteArray>()
+
+    /** stop / cancel / 再次 start 三条收尾路径只有一个负责归还设备 */
+    private val teardown = Mutex()
+
+    /** cancel 不是挂起函数，借用引擎自己的作用域排队等锁 */
+    private val releaseScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
     override val isActive: Boolean get() = collecting
 
     @SuppressLint("MissingPermission") // 调用方（VoiceScreen）先请求 RECORD_AUDIO；未授权不进入本路径
     override suspend fun start() = withContext(ioDispatcher) {
-        if (collecting) return@withContext
-        val minBuffer = AudioRecord.getMinBufferSize(
-            WavCodec.SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-        )
-        if (minBuffer <= 0) throw AudioEngineException("录音设备不可用，请改用文字作答")
-        val record = try {
-            AudioRecord(
-                MediaRecorder.AudioSource.MIC,
+        teardown.withLock {
+            // 引擎是全局一个：上一次录音没人收尾（录音中途页面被销毁）就丢弃它重新开始，
+            // 绝不把旧的声音并进新的一段
+            if (collecting) recorder?.let(::release)
+            val minBuffer = AudioRecord.getMinBufferSize(
                 WavCodec.SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
-                minBuffer * 2,
             )
-        } catch (cause: IllegalArgumentException) {
-            throw AudioEngineException("录音设备不可用，请改用文字作答")
-        } catch (cause: UnsupportedOperationException) {
-            throw AudioEngineException("录音设备不可用，请改用文字作答")
-        }
-        if (record.state != AudioRecord.STATE_INITIALIZED) {
-            record.release()
-            throw AudioEngineException("录音设备不可用，请改用文字作答")
-        }
-        synchronized(buffer) { buffer.clear() }
-        record.startRecording()
-        recorder = record
-        collecting = true
-        val reader = Thread {
-            val chunk = ByteArray(minBuffer)
-            while (collecting) {
-                val read = record.read(chunk, 0, chunk.size)
-                if (read > 0) synchronized(buffer) { buffer.add(chunk.copyOf(read)) }
+            if (minBuffer <= 0) throw AudioEngineException("录音设备不可用，请改用文字作答")
+            val record = try {
+                AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    WavCodec.SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuffer * 2,
+                )
+            } catch (cause: IllegalArgumentException) {
+                throw AudioEngineException("录音设备不可用，请改用文字作答")
+            } catch (cause: UnsupportedOperationException) {
+                throw AudioEngineException("录音设备不可用，请改用文字作答")
             }
+            if (record.state != AudioRecord.STATE_INITIALIZED) {
+                record.release()
+                throw AudioEngineException("录音设备不可用，请改用文字作答")
+            }
+            synchronized(buffer) { buffer.clear() }
+            record.startRecording()
+            recorder = record
+            reader = Thread {
+                val chunk = ByteArray(minBuffer)
+                try {
+                    while (collecting) {
+                        val read = record.read(chunk, 0, chunk.size)
+                        if (read > 0) synchronized(buffer) { buffer.add(chunk.copyOf(read)) }
+                    }
+                } catch (_: IllegalStateException) {
+                    // 设备已经被释放（cancel / 页面离开）：这一段本来就是丢弃的
+                }
+            }
+            reader?.isDaemon = true
+            reader?.start()
+            collecting = true
+            // 等设备启动的这点时间里调用方已经走了（协程被取消）：不留一个没人管的录音
+            if (!isActive) release(record)
         }
-        reader.isDaemon = true
-        reader.start()
     }
 
     override suspend fun stop(): ByteArray = withContext(ioDispatcher) {
-        val record = recorder ?: throw AudioEngineException("尚未开始录音")
-        collecting = false
-        try {
+        teardown.withLock {
+            val record = recorder ?: throw AudioEngineException("尚未开始录音")
+            collecting = false
             val pcm = synchronized(buffer) {
                 val total = buffer.sumOf { it.size }
                 val merged = ByteArray(total)
@@ -252,13 +280,48 @@ class AndroidWavCaptureEngine(
                 }
                 merged
             }
-            if (pcm.isEmpty()) throw AudioEngineException("没有录到声音，请重试")
-            WavCodec.wrapPcm16(pcm)
-        } finally {
-            record.stop()
-            record.release()
-            recorder = null
+            try {
+                if (pcm.isEmpty()) throw AudioEngineException("没有录到声音，请重试")
+                WavCodec.wrapPcm16(pcm)
+            } finally {
+                release(record)
+            }
         }
+    }
+
+    override fun cancel() {
+        val record = recorder ?: return
+        if (!collecting) return
+        releaseScope.launch {
+            teardown.withLock {
+                // 只收自己看到的那一段：排队等锁期间可能已经开始了一段新的
+                if (recorder === record) release(record)
+            }
+        }
+    }
+
+    /** 丢弃在录的这段并归还设备（调用方持有 [teardown]） */
+    private fun release(record: AudioRecord) {
+        collecting = false
+        recorder = null
+        synchronized(buffer) { buffer.clear() }
+        try {
+            // 读取线程下一轮 read 返回之前设备还不能释放；最多等一小会儿，不无限等
+            reader?.join(READER_JOIN_MILLIS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        try {
+            record.stop()
+        } catch (_: IllegalStateException) {
+            // 一帧都没采到就不在录：直接释放
+        } finally {
+            record.release()
+        }
+    }
+
+    private companion object {
+        const val READER_JOIN_MILLIS = 800L
     }
 }
 

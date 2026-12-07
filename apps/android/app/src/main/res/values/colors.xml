@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- M12-01 视觉系统与 Web（apps/web/src/app/globals.css）同一套 porcelain/ink/deep teal 体系 -->
+<!-- 窗口底色 = 宣纸（ui/theme/Color.kt 的 PaperPalette.bg）；夜间用墨夜底 -->
 <resources>
-    <color name="app_background">#F6F5F1</color>
+    <color name="app_background">#F3E9D2</color>
     <color name="ic_launcher_background">#0D5B55</color>
 </resources>

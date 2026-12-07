@@ -25,14 +25,11 @@ import com.ailearningos.app.data.model.MistakeEntry
 import com.ailearningos.app.data.model.RemediationTask
 import com.ailearningos.app.data.model.ReviewQuestion
 import com.ailearningos.app.data.remote.AiosJson
+import com.ailearningos.app.ui.theme.AiosColors
 import com.ailearningos.app.ui.common.ErrorView
 import com.ailearningos.app.ui.common.LoadingView
 import com.ailearningos.app.ui.components.SectionCard
 import com.ailearningos.app.ui.components.StatusRow
-import com.ailearningos.app.ui.theme.Bad
-import com.ailearningos.app.ui.theme.Good
-import com.ailearningos.app.ui.theme.Subtle
-import com.ailearningos.app.ui.theme.Warn
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -89,7 +86,7 @@ private fun ReportContent(report: ExamReport, onBack: () -> Unit) {
         )
         StatusRow("答对题数", "${report.correctCount} / ${report.totalCount}")
         if (report.reviewedCount > 0) {
-            StatusRow("待复核", "${report.reviewedCount} 题（判分不确定，暂不计入得分）", valueColor = Warn)
+            StatusRow("待复核", "${report.reviewedCount} 题（判分不确定，暂不计入得分）", valueColor = AiosColors.warn)
         }
     }
 
@@ -98,7 +95,7 @@ private fun ReportContent(report: ExamReport, onBack: () -> Unit) {
             Text(
                 "按题目关联概念聚合正确率；待复核的题不计入正确率分母。",
                 style = MaterialTheme.typography.bodySmall,
-                color = Subtle,
+                color = AiosColors.subtle,
             )
             report.concepts.forEach { concept -> ConceptRow(concept) }
         }
@@ -132,8 +129,8 @@ private fun ConceptRow(concept: ConceptScore) {
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 color = when {
-                    concept.ratio == null -> Warn
-                    concept.ratio >= 0.8 -> Good
+                    concept.ratio == null -> AiosColors.warn
+                    concept.ratio >= 0.8 -> AiosColors.good
                     else -> MaterialTheme.colorScheme.onSurface
                 },
             )
@@ -142,7 +139,7 @@ private fun ConceptRow(concept: ConceptScore) {
             "${concept.correct} / ${concept.total} 题正确" +
                 if (concept.reviewed > 0) " · ${concept.reviewed} 题待复核" else "",
             style = MaterialTheme.typography.bodySmall,
-            color = Subtle,
+            color = AiosColors.subtle,
         )
     }
 }
@@ -151,7 +148,7 @@ private fun ConceptRow(concept: ConceptScore) {
 private fun MistakeCard(mistake: MistakeEntry) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(mistake.stem, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-        StatusRow("你的作答", readableAnswer(mistake.given).ifBlank { "（未作答）" }, valueColor = Bad)
+        StatusRow("你的作答", readableAnswer(mistake.given).ifBlank { "（未作答）" }, valueColor = AiosColors.bad)
         StatusRow("正确答案", readableAnswer(mistake.expected))
         if (mistake.diagnosis.isNotBlank()) {
             StatusRow("错因", mistake.diagnosis)
@@ -167,7 +164,7 @@ private fun MistakeCard(mistake: MistakeEntry) {
             Text(
                 mistake.knowledge.joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
-                color = Subtle,
+                color = AiosColors.subtle,
             )
         }
     }
@@ -212,7 +209,7 @@ private fun FallbackContent(
         Text(
             "提交结果概要",
             style = MaterialTheme.typography.labelMedium,
-            color = Warn,
+            color = AiosColors.warn,
         )
         Text(
             "详细报告（概念掌握、错题诊断、补救任务）暂不可用，以下为服务端提交结果；" +
@@ -248,9 +245,9 @@ private fun GradedRow(item: GradedItem, question: ReviewQuestion?) {
             label = "你的作答",
             value = readableAnswer(item.given).ifBlank { "（未作答）" },
             valueColor = when (item.correct) {
-                false -> Bad
-                true -> Good
-                null -> Warn
+                false -> AiosColors.bad
+                true -> AiosColors.good
+                null -> AiosColors.warn
             },
         )
         StatusRow(
@@ -265,8 +262,8 @@ private fun GradedRow(item: GradedItem, question: ReviewQuestion?) {
                 null -> "待复核"
             },
             valueColor = when (item.correct) {
-                false -> Good
-                else -> Warn
+                false -> AiosColors.good
+                else -> AiosColors.warn
             },
         )
         if (item.explanation.isNotBlank()) {

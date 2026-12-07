@@ -14,6 +14,7 @@ import com.ailearningos.app.data.model.ReportItem
 import com.ailearningos.app.data.model.ReviewQuestion
 import com.ailearningos.app.data.model.QuestionOption
 import com.ailearningos.app.data.remote.StudyViewDto
+import com.ailearningos.app.data.remote.LectureDto
 import com.ailearningos.app.data.remote.ExamHistoryItemDto
 import com.ailearningos.app.data.remote.AnglesResponse
 import com.ailearningos.app.data.remote.ConceptScoreResponse
@@ -46,6 +47,9 @@ interface ExamGateway {
     suspend fun examHistory(): List<ExamHistoryItemDto>
     suspend fun paperStudy(paperId: String): StudyViewDto?
 
+    /** AI 讲师讲稿；非定制课程（无课程来源）返回 null */
+    suspend fun paperLecture(paperId: String): LectureDto?
+
     suspend fun startExam(paperId: String): ExamSession
 
     suspend fun exam(examId: String): ExamSession
@@ -73,6 +77,12 @@ class ExamRepository(
 
     override suspend fun paperStudy(paperId: String): StudyViewDto? = try {
         withRemoteError { apiProvider.get().paperStudy(paperId) }
+    } catch (cause: com.ailearningos.app.core.AppError) {
+        if (cause.kind == com.ailearningos.app.core.AppErrorKind.NOT_FOUND) null else throw cause
+    }
+
+    override suspend fun paperLecture(paperId: String): LectureDto? = try {
+        withRemoteError { apiProvider.get().paperLecture(paperId) }
     } catch (cause: com.ailearningos.app.core.AppError) {
         if (cause.kind == com.ailearningos.app.core.AppErrorKind.NOT_FOUND) null else throw cause
     }
@@ -125,6 +135,7 @@ internal fun PaperResponse.toDomain() = PaperSummary(
     tags = tags,
     originUrl = originUrl,
     mine = mine,
+    isCourse = isCourse,
 )
 
 internal fun OptionResponse.toDomain() = QuestionOption(key = key, text = text)

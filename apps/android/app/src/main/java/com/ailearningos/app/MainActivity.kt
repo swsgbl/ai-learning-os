@@ -15,9 +15,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val factory = AiosViewModelFactory((application as AiosApplication).container)
+        val container = (application as AiosApplication).container
         setContent {
             AiosTheme {
-                AiosApp(viewModelFactory = factory)
+                AiosApp(viewModelFactory = factory, narrator = container.narrator)
             }
         }
     }

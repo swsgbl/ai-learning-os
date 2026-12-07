@@ -15,8 +15,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.ailearningos.app.ui.theme.AiosColors
 import com.ailearningos.app.ui.components.SectionCard
-import com.ailearningos.app.ui.theme.Subtle
 
 /** 通用「未接入」占位页（M12-01 语音等页面沿用；不虚构已接入功能） */
 @Composable
@@ -39,7 +39,7 @@ fun PlaceholderPage(
             Text(
                 tag,
                 style = MaterialTheme.typography.labelMedium,
-                color = Subtle,
+                color = AiosColors.subtle,
                 modifier = Modifier.padding(top = 6.dp),
             )
         }

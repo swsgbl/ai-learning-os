@@ -1,5 +1,7 @@
 package com.ailearningos.app.ui.login
 
+import com.ailearningos.app.ui.components.AiosTopBar
+import com.ailearningos.app.ui.theme.AiosColors
 import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -28,13 +30,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.ailearningos.app.ui.theme.Subtle
 
 /** 登录页：用户名 + 密码 → POST /api/v1/auth/login（勾选记住 = Keystore 加密保存；成功后清空表单态） */
 @Composable
 fun LoginScreen(
     loginViewModel: LoginViewModel,
     onSuccess: () -> Unit,
+    onClose: () -> Unit = {},
 ) {
     val state by loginViewModel.state.collectAsStateWithLifecycle()
 
@@ -53,6 +55,8 @@ fun LoginScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        AiosTopBar(title = "砚席", onBack = onClose)
+
         // M15-002: 登录/注册双模式（新用户第一步可直接注册）
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
@@ -151,10 +155,14 @@ fun LoginScreen(
         }
 
         Text(
-            "登录令牌只保存在本机加密存储（Android Keystore）；应用不保存密码，" +
-                "也不会把令牌写入日志或统计。",
+            "登录令牌只保存在本机加密存储（Android Keystore），不会写入日志或统计。" +
+                (if (state.mode == LoginMode.LOGIN && state.rememberPassword) {
+                    "已勾选「记住密码」：密码会经 Android Keystore 加密保存在本机，取消勾选即清除。"
+                } else {
+                    "未勾选「记住密码」：应用不保存密码。"
+                }),
             style = MaterialTheme.typography.bodySmall,
-            color = Subtle,
+            color = AiosColors.subtle,
         )
     }
 }

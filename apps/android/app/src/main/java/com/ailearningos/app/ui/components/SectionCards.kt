@@ -20,10 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.ailearningos.app.ui.theme.AiosColors
 import com.ailearningos.app.ui.session.SessionState
-import com.ailearningos.app.ui.theme.Good
-import com.ailearningos.app.ui.theme.Subtle
-import com.ailearningos.app.ui.theme.Warn
 
 /** 「纸张」卡片：统一标题 + 内容间距 */
 @Composable
@@ -106,7 +104,7 @@ fun SessionCard(
                 Text(
                     "服务端未配置认证密钥，数据仅保存在服务端本机。",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Subtle,
+                    color = AiosColors.subtle,
                 )
             }
 
@@ -133,7 +131,7 @@ fun SessionCard(
                     Text(
                         roleLabel(state.user.role),
                         style = MaterialTheme.typography.bodySmall,
-                        color = Subtle,
+                        color = AiosColors.subtle,
                     )
                 }
                 TextButton(onClick = onLogout) { Text("退出登录") }
@@ -148,7 +146,7 @@ fun SessionCard(
                 Text(
                     notice,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Warn,
+                    color = AiosColors.warn,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = onNoticeDismissed) { Text("知道了") }
@@ -173,4 +171,4 @@ fun privacyLabel(value: String?): String = when (value) {
 }
 
 @Composable
-fun statusColor(ok: Boolean): Color = if (ok) Good else MaterialTheme.colorScheme.error
+fun statusColor(ok: Boolean): Color = if (ok) AiosColors.good else MaterialTheme.colorScheme.error

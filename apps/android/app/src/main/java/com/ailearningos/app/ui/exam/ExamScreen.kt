@@ -41,11 +41,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ailearningos.app.data.model.ExamQuestion
+import com.ailearningos.app.ui.theme.AiosColors
 import com.ailearningos.app.ui.common.ErrorView
 import com.ailearningos.app.ui.common.LoadingView
 import com.ailearningos.app.ui.components.SectionCard
-import com.ailearningos.app.ui.theme.Bad
-import com.ailearningos.app.ui.theme.Warn
 import android.provider.Settings
 import java.util.Locale
 
@@ -134,8 +133,8 @@ private fun ExamContent(
                 formatRemaining(active.remainingSeconds),
                 style = MaterialTheme.typography.headlineSmall,
                 color = when {
-                    active.remainingSeconds <= 60 -> Bad
-                    active.remainingSeconds <= 300 -> Warn
+                    active.remainingSeconds <= 60 -> AiosColors.bad
+                    active.remainingSeconds <= 300 -> AiosColors.warn
                     else -> MaterialTheme.colorScheme.onSurface
                 },
                 modifier = Modifier.semantics { contentDescription = "剩余时间 ${formatRemaining(active.remainingSeconds)}" },
@@ -226,7 +225,7 @@ private fun SyncBanner(
 ) {
     if (submitError != null) {
         SectionCard(title = "交卷未完成") {
-            Text(submitError, style = MaterialTheme.typography.bodyMedium, color = Bad)
+            Text(submitError, style = MaterialTheme.typography.bodyMedium, color = AiosColors.bad)
         }
     }
     when (sync) {
@@ -250,7 +249,7 @@ private fun SyncBanner(
             Text(
                 sync.message,
                 style = MaterialTheme.typography.bodySmall,
-                color = Warn,
+                color = AiosColors.warn,
                 modifier = Modifier.weight(1f),
             )
             TextButton(onClick = onRetrySync) { Text("重试同步") }
@@ -319,14 +318,14 @@ private fun SubmitConfirmDialog(
                     Text(
                         "还有 ${total - answered} 题未作答，未作答按空答案计分。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Warn,
+                        color = AiosColors.warn,
                     )
                 }
                 if (syncing) {
                     Text(
                         "部分答案仍在同步，交卷将按服务端已收到的答案结算。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Warn,
+                        color = AiosColors.warn,
                     )
                 }
             }

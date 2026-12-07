@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ailearningos.app.core.AppError
 import com.ailearningos.app.core.AppErrorKind
+import com.ailearningos.app.narration.Narrator
 import com.ailearningos.app.data.ExamGateway
 import com.ailearningos.app.data.VoiceGateway
 import com.ailearningos.app.data.asAppError
@@ -27,9 +28,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-/** 语音页入口：tab（选择/恢复）、按试卷开新、按会话恢复 */
+/** 语音页入口：按试卷开新、按会话恢复（语音融入课程与首页，不再有独立的语音标签页） */
 sealed interface VoiceEntry {
-    data object Picker : VoiceEntry
     data class Start(val paperId: String) : VoiceEntry
     data class Resume(val sessionId: String) : VoiceEntry
 }
@@ -99,16 +99,8 @@ internal fun examClosedMessage(session: ExamSession): String? = when {
     else -> "这场考试已交卷，不能再作答。可结束陪练查看本次结果。"
 }
 
-data class VoicePickerState(
-    val loading: Boolean = true,
-    val providers: VoiceProviders? = null,
-    val resumeSlot: VoiceResumeSlot? = null,
-    val error: String? = null,
-)
-
 sealed interface VoiceUiState {
     data object Loading : VoiceUiState
-    data class Picker(val value: VoicePickerState) : VoiceUiState
     data class Unavailable(val message: String) : VoiceUiState
     data class Live(val value: VoiceLive) : VoiceUiState
     data class Report(val value: VoiceReport) : VoiceUiState
@@ -149,6 +141,8 @@ class VoiceViewModel(
     private val capture: AudioCaptureEngine,
     private val playback: AudioPlaybackEngine,
     private val entry: VoiceEntry,
+    /** AI 讲师：语音陪练开始前先让它停下来——两边共用一个播放引擎，不能同时出声 */
+    private val narrator: Narrator? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
@@ -183,17 +177,33 @@ class VoiceViewModel(
     /** 离开语音页：立即停掉在途播放。只取消协程不够——流式播放可能正阻塞在等下一个音频块
      *  （等它到达才让出），已写进轨道的音频也会继续播完。stop 只做内存写与断开连接，可在主线程调 */
     override fun onCleared() {
-        playback.stop()
+        stopPlayback()
+        capture.cancel()
+    }
+
+    /**
+     * 这一页不再可见（切到别的标签、退到后台）：停掉在途播放，收掉没结束的录音。
+     * 底部标签切换只是把这一页存起来、不销毁，[onCleared] 不会来——不能让它在别的页面后面
+     * 继续出声、继续开着麦克风。
+     */
+    fun leaveScreen() {
+        stopPlayback()
+        if (capture.isActive) {
+            recordingJob?.cancel()
+            capture.cancel()
+            updateLive { it.copy(recording = false) }
+        }
     }
 
     /** 进入/重试进入语音页（重入会取消在途 begin） */
     fun begin() {
+        // 进入/重试语音陪练：AI 讲师如果还在讲就先暂停（由用户再决定要不要继续听）
+        narrator?.pause()
         beginJob?.cancel()
         beginJob = viewModelScope.launch {
             _state.value = VoiceUiState.Loading
             try {
                 when (val source = entry) {
-                    is VoiceEntry.Picker -> openPicker()
                     is VoiceEntry.Start -> startOrResume(source.paperId)
                     is VoiceEntry.Resume -> resumeFrom(source.sessionId)
                 }
@@ -208,22 +218,6 @@ class VoiceViewModel(
     }
 
     // ---------- 进入流程 ----------
-
-    private suspend fun openPicker() {
-        val slot = resumeStore.load()
-        val picker = try {
-            VoicePickerState(loading = false, providers = voice.providers(), resumeSlot = slot)
-        } catch (cause: AppError) {
-            VoicePickerState(loading = false, resumeSlot = slot, error = cause.userMessage)
-        }
-        _state.value = VoiceUiState.Picker(picker)
-    }
-
-    /** Picker 态重试 provider 概要 */
-    fun refreshPicker() {
-        begin()
-    }
-
     /** 点击试卷开语音陪练：本地若有恢复槽先尝试续接（能恢复才续），否则开新 */
     private suspend fun startOrResume(paperId: String) {
         val slot = resumeStore.load()

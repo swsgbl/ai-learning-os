@@ -23,12 +23,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ailearningos.app.data.model.PaperSummary
 import com.ailearningos.app.data.remote.ExamHistoryItemDto
+import com.ailearningos.app.ui.theme.AiosColors
 import com.ailearningos.app.ui.common.ContentState
 import com.ailearningos.app.ui.common.ContentStateView
 import com.ailearningos.app.ui.common.difficultyLabel
+import com.ailearningos.app.ui.components.AiosTopBar
 import com.ailearningos.app.ui.components.SectionCard
 import com.ailearningos.app.ui.study.StudyViewModel
-import com.ailearningos.app.ui.theme.Subtle
 
 /**
  * M15-025 考场审阅首屏：与 Web 端「考场审阅」导航对齐的独立入口。
@@ -43,6 +44,7 @@ fun ExamCenterScreen(
     onStartPaper: (String) -> Unit,
     onResumeExam: (String) -> Unit,
     onOpenReview: (String) -> Unit,
+    onBack: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     // 每次进入该标签都刷新：backstack 复用的 VM 不会重跑 init（切换 API
@@ -63,18 +65,7 @@ fun ExamCenterScreen(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text("考场审阅", style = MaterialTheme.typography.titleLarge)
-            Text(
-                "考试与报告",
-                style = MaterialTheme.typography.labelMedium,
-                color = Subtle,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
+        AiosTopBar(title = "考场", onBack = onBack)
 
         state.resumeExamId?.let { resumeExamId ->
             SectionCard(title = "未完成的考试") {
@@ -140,7 +131,7 @@ fun ExamCenterScreen(
                             Text(
                                 "公共试卷（${publicPapers.size}）",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Subtle,
+                                color = AiosColors.subtle,
                             )
                         }
                         items(publicPapers, key = { it.id }) { paper ->
@@ -178,7 +169,7 @@ private fun HistoryRow(
             if (item.has_report) {
                 OutlinedButton(onClick = onOpenReport) { Text("审阅报告") }
             } else {
-                Text("暂无报告", style = MaterialTheme.typography.bodySmall, color = Subtle)
+                Text("暂无报告", style = MaterialTheme.typography.bodySmall, color = AiosColors.subtle)
             }
         }
     }

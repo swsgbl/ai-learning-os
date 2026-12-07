@@ -240,3 +240,25 @@ data class StudyViewDto(
     val chapter_count: Int,
     val chapters: List<StudyChapterDto> = emptyList(),
 )
+
+/** AI 讲师讲稿的一章（每段是一次语音合成单位） */
+@Serializable
+data class LectureSectionDto(
+    val chapter_no: Int,
+    val heading: String,
+    val paragraphs: List<String> = emptyList(),
+    val takeaway: String = "",
+    val source: String = "template",
+)
+
+/** AI 讲师讲稿：开场 + 逐章讲解 + 收尾；source 逐章如实标注（llm / template / mixed） */
+@Serializable
+data class LectureDto(
+    val paper_id: String,
+    val title: String,
+    val goal: String = "",
+    val source: String = "template",
+    val intro: List<String> = emptyList(),
+    val sections: List<LectureSectionDto> = emptyList(),
+    val outro: List<String> = emptyList(),
+)

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ailearningos.app.core.AppError
 import com.ailearningos.app.data.SystemGateway
+import com.ailearningos.app.data.local.CourseProgressStore
 import com.ailearningos.app.ui.common.ContentState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,7 +45,11 @@ data class ChapterView(
 
 data class MaterializedPaper(val id: String, val title: String)
 
-class CreateCourseViewModel(private val system: SystemGateway) : ViewModel() {
+class CreateCourseViewModel(
+    private val system: SystemGateway,
+    /** 本机学习位置：课程生成后记成「最近在学」，首页把它排在最前 */
+    private val progress: CourseProgressStore? = null,
+) : ViewModel() {
 
     private val _state = MutableStateFlow(CreateCourseUiState())
     val state: StateFlow<CreateCourseUiState> = _state.asStateFlow()
@@ -75,6 +80,8 @@ class CreateCourseViewModel(private val system: SystemGateway) : ViewModel() {
             _state.update { it.copy(materializing = true, notice = null) }
             try {
                 val paper = system.materializeCourse(draft.value.draftId)
+                // 记位置只是便利，不是门槛：记不上也不影响「课程已生成」
+                runCatching { progress?.save(paper.paperId, 0) }
                 _state.update {
                     it.copy(
                         materializing = false,

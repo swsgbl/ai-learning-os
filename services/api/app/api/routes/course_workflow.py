@@ -21,9 +21,10 @@ from app.api.routes.auth import (
     current_owner_id,
     require_admin,
 )
-from app.db.orm import CourseGenerationDraftRow
+from app.db.orm import CourseGenerationDraftRow, PaperRow
 from app.domain.course_workflow import (
     NoCompetencyMatch,
+    course_paper_title,
     generate_course_plan,
     match_competencies,
     prerequisite_closure,
@@ -42,6 +43,9 @@ from app.domain.questions import (
 from app.repositories.paper_importer import import_papers as _run_import
 
 router = APIRouter(prefix="/api/v1/courses/generation-drafts", tags=["courses"])
+
+# 课程生成的试卷在首页 / 考场里显示的学科（导入器的默认值 imported 是给人看的占位符）
+COURSE_PAPER_SUBJECT = "定制课程"
 
 
 class GenerateRequest(BaseModel):
@@ -114,8 +118,8 @@ def _deps(request: Request):
     return dag_repo, chunks
 
 
-async def _generate_with_llm_fallback(request: Request, goal: str) -> dict:
-    """解析 LLM 来源（BYOK active > 全局）并动态生成课程 plan。"""
+async def resolve_llm_config(request: Request) -> LlmCourseConfig:
+    """解析 LLM 来源（个人 BYOK active > 服务端全局）；课程生成与 AI 讲师讲稿共用。"""
     from app.api.routes.me_ai_keys import resolve_user_llm_config
     from app.core.config import get_settings
 
@@ -126,16 +130,17 @@ async def _generate_with_llm_fallback(request: Request, goal: str) -> dict:
         endpoint = personal["endpoint"] or endpoint
         api_key = personal["api_key"]
         model = personal["model"] or model
+    return LlmCourseConfig(endpoint, api_key, model, timeout_seconds=s.llm_timeout_seconds)
+
+
+async def _generate_with_llm_fallback(request: Request, goal: str) -> dict:
+    """解析 LLM 来源并动态生成课程 plan。"""
     # M16-008b：同步 LLM 调用在线程池执行（课程生成可达数十秒——
     # 直调阻塞事件循环饿死整个 API，与出题端点同款修复）
     import asyncio
 
     return await asyncio.to_thread(
-        generate_course_plan_with_llm,
-        goal,
-        LlmCourseConfig(
-            endpoint, api_key, model, timeout_seconds=s.llm_timeout_seconds
-        ),
+        generate_course_plan_with_llm, goal, await resolve_llm_config(request)
     )
 
 
@@ -311,7 +316,7 @@ async def materialize_generation_draft(draft_id: str, request: Request) -> Mater
                 score=10.0,
             )
         )
-    title = f"定制课程 · {(draft.get('goal') or '练习')[:40]}"
+    title = course_paper_title(draft.get("goal"))
     spec = PaperSpec(
         title=title,
         duration_seconds=max(60, 300 * len(questions)),
@@ -323,17 +328,33 @@ async def materialize_generation_draft(draft_id: str, request: Request) -> Mater
     imported = await _run_import(sessionmaker, [spec], owner_id=caller)
     if not imported:
         raise HTTPException(status_code=500, detail="练习卷写入失败")
-    # M15-024：回写 materialized_paper_id（学习视图反查锚点）
-    paper_id = imported[0].get("id") if isinstance(imported[0], dict) else getattr(imported[0], "id", None)
-    if paper_id:
-        from sqlalchemy import update as _update
-        async with sessionmaker() as _session:
-            await _session.execute(
-                _update(CourseGenerationDraftRow)
-                .where(CourseGenerationDraftRow.id == draft_id)
-                .values(materialized_paper_id=paper_id)
+    # M15-024：回写 materialized_paper_id（学习视图反查锚点）。
+    # 导入返回的是试卷 id 字符串——以前对它做 getattr(…, "id")，恒为 None，回写从未生效，
+    # 课程只能靠「owner + 标题」回退认出（现网课程全是这么被找到的）
+    first = imported[0]
+    paper_id = first.get("id") if isinstance(first, dict) else str(first)
+    from sqlalchemy import update as _update
+
+    # 导入器给所有导入卷写的都是占位值（subject=imported、difficulty=unknown、无副标题）；
+    # 课程是给人在首页和考场里看的，换成有意义的：难度取各章平均，副标题写课程目标
+    difficulties = [int(chapter.get("difficulty", 3) or 3) for chapter in outline.values()] or [3]
+    average = sum(difficulties) / len(difficulties)
+    async with sessionmaker() as _session:
+        await _session.execute(
+            _update(CourseGenerationDraftRow)
+            .where(CourseGenerationDraftRow.id == draft_id)
+            .values(materialized_paper_id=paper_id)
+        )
+        await _session.execute(
+            _update(PaperRow)
+            .where(PaperRow.id == paper_id)
+            .values(
+                subject=COURSE_PAPER_SUBJECT,
+                difficulty="basic" if average < 2.5 else "core" if average < 3.5 else "advanced",
+                subtitle=f"目标：{(draft.get('goal') or '').strip()}"[:200],
             )
-            await _session.commit()
+        )
+        await _session.commit()
     return MaterializeOut(
-        paper_id=imported[0], question_count=len(questions), title=title
+        paper_id=paper_id, question_count=len(questions), title=title
     )
