@@ -824,3 +824,128 @@ def test_voice_resume_flow_against_real_postgres() -> None:
         exam_view = client.get(f"/api/v1/exams/{exam_id}").json()
         assert exam_view["answers"].get(question_id) == "C"
         assert exam_view["next_sequence"] == 3
+
+
+def _until(client: TestClient, url: str, headers: dict | None, finished, timeout: float = 20.0) -> dict:
+    """轮询到条件成立（真实库 + 后台下载，结束时刻不定）。"""
+    import time
+
+    deadline = time.monotonic() + timeout
+    while True:
+        response = client.get(url, headers=headers)
+        assert response.status_code == 200, response.text
+        if finished(response.json()):
+            return response.json()
+        assert time.monotonic() < deadline, response.text
+        time.sleep(0.05)
+
+
+def test_textbook_mirror_against_real_postgres(monkeypatch) -> None:
+    """教材入库镜像按生产的后端组合走一遍：真实 PostgreSQL + MinIO 对象存储后端。
+
+    SQLite 不查列宽与约束，单元测试的数据库是它、对象存储又是内存替身——
+    2026-12-09 这条路在生产上 500 时测试全绿。这里两头都换成生产同款：
+    目录同步记下大小 → 整批预取（含一本失败，如实计数）→ 两个用户导入同一本书
+    只下一次 → 取回的字节与源一致（整份 / Range）→ 坏书回 502、书架上是失败态 →
+    换一个进程接着用：缓存命中，一本都不重下。
+    """
+    import hashlib
+
+    import app.api.routes.catalog as catalog_route
+    from app.core.config import get_settings
+    from app.domain.textbook_mirror import PartFetchError
+    from tests._fake_s3 import minio_store
+
+    pdf = b"%PDF-1.7\n" + bytes(range(256)) * 40 + b"\n%%EOF"
+    parts = {"a/甲书.pdf.1": pdf[:3000], "a/甲书.pdf.2": pdf[3000:], "b/坏书.pdf": b"%PDF-broken"}
+    fetched: list[str] = []
+
+    class Fetcher:
+        def fetch(self, *, commit_sha, manifest, dest, on_progress=None, on_bytes=None, should_stop=None) -> int:
+            written = 0
+            for done, (_index, path) in enumerate(manifest.entries, start=1):
+                fetched.append(path)
+                if path.startswith("b/"):
+                    raise PartFetchError(f"分片 {path} 下载失败（3 轮 × 2 条线路）")
+                chunk = parts[path]
+                dest.write(chunk)
+                written += len(chunk)
+                if on_bytes is not None:
+                    on_bytes(written, written)
+                if on_progress is not None:
+                    on_progress(done, len(manifest.entries))
+            return written
+
+    tree = [(path, f"b{index}", len(data)) for index, (path, data) in enumerate(parts.items())]
+    monkeypatch.setattr(catalog_route, "_fetch_tree", lambda *a, **k: ("sha-pg-1", tree))
+    monkeypatch.setenv("AUTH_SECRET", "mirror-pg-secret-0123456789abcdefghij")
+    get_settings.cache_clear()
+    store = minio_store()
+
+    def build_app():
+        return create_app(
+            PG_URL,  # type: ignore[arg-type]
+            textbook_fetcher_factory=Fetcher,
+            object_store_factory=lambda: store,
+        )
+
+    def login(client: TestClient, name: str) -> dict:
+        credentials = {"username": name, "password": "password-123"}
+        client.post("/api/v1/auth/register", json=credentials)
+        token = client.post("/api/v1/auth/login", json=credentials).json()["access_token"]
+        return {"Authorization": f"Bearer {token}"}
+
+    def import_book(client: TestClient, headers: dict, resource_id: str):
+        return client.post(
+            "/api/v1/library/imports",
+            json={"resource_id": resource_id, "permission_statement": True},
+            headers=headers,
+        )
+
+    def catalog_id(client: TestClient, query: str) -> str:
+        return client.get("/api/v1/catalog/search", params={"q": query}).json()[0]["id"]
+
+    tag = uuid4().hex[:8]
+    admin_name = f"pg_mirror_admin_{tag}"
+    try:
+        with TestClient(build_app()) as client:
+            admin = login(client, admin_name)
+            client.portal.call(client.app.state.users.set_role, admin_name, "admin")
+            assert client.post("/api/v1/catalog/sync-runs", json={}, headers=admin).status_code == 201
+            good, bad = catalog_id(client, "甲书"), catalog_id(client, "坏书")
+
+            run = client.post("/api/v1/catalog/prefetch-runs", json={}, headers=admin).json()
+            assert (run["status"], run["total"]) == ("running", 2)
+            done = _until(
+                client, "/api/v1/catalog/prefetch-runs/latest", admin, lambda body: body["status"] == "done"
+            )
+            assert (done["cached"], done["failed"], done["bytes_done"]) == (1, 1, len(pdf))
+            assert done["errors"][0]["title"] == "坏书.pdf"
+
+            first = import_book(client, admin, good)
+            assert first.status_code == 201, first.text
+            # size_bytes 来自目录同步写进库的大小——元数据与内容对得上
+            assert (first.json()["status"], first.json()["size_bytes"]) == ("ready", len(pdf))
+            bob = login(client, f"pg_mirror_bob_{tag}")
+            second = import_book(client, bob, good).json()
+            assert (second["status"], second["sha256"]) == ("ready", hashlib.sha256(pdf).hexdigest())
+            assert sorted(fetched) == ["a/甲书.pdf.1", "a/甲书.pdf.2", "b/坏书.pdf"]  # 每片只下一次
+
+            url = f"/api/v1/library/imports/{first.json()['id']}/file"
+            full = client.get(url, headers=admin)
+            assert (full.status_code, full.content) == (200, pdf)
+            partial = client.get(url, headers={**admin, "Range": "bytes=100-355"})
+            assert (partial.status_code, partial.content) == (206, pdf[100:356])
+
+            assert import_book(client, bob, bad).status_code == 502  # 失败不是永远失败：用户再点会重下一次
+            shelf = client.get("/api/v1/library/imports", headers=bob).json()
+            assert sorted(job["status"] for job in shelf) == ["failed", "ready"]
+            fetched_before_restart = len(fetched)
+
+        with TestClient(build_app()) as client:  # 换一个进程：同一份库、同一个对象存储
+            carol = login(client, f"pg_mirror_carol_{tag}")
+            third = import_book(client, carol, good).json()
+            assert (third["status"], third["sha256"]) == ("ready", hashlib.sha256(pdf).hexdigest())
+            assert len(fetched) == fetched_before_restart  # 缓存还在：一本都没重下
+    finally:
+        get_settings.cache_clear()
