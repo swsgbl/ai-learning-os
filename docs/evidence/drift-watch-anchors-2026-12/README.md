@@ -399,3 +399,30 @@ healthy——**api 中断约 2–5 秒**；其余 6 个容器保持 8 小时前�
   （main `bee19b3d`，00:41:16–00:46:58 在线）；web `m25-production-v1` = `sha256:27c536e88db97a8ccef94b9c1b8d92153bbcdf32f4f144139534ad111ada417a`
   （main `bee19b3d`，00:44:49–02:10:05 在线）。
 - drift-watch 锚点同步：旧锚点 pass=24 fail=4（api tag/digest、web tag/digest），新锚点 pass=28 fail=0（drift=false）。
+
+## 15. 第十一次同步（2026-12-09）：web 切到 `m27-production-v1`（搜教材结果行在手机宽度下可读），只重建 web
+
+#578 合并后切换。问题是在生产上用真实浏览器、**手机宽度（390 px）**复查时发现的：搜教材每一行的书名 / 版本 / 学段
+被挤成「义务教…」「人教版-人…」「初中 · 生…」——文字区只剩 64 px，同一行右边的「许可未逐册核验」标签、
+「导入」按钮、「来源」链接不换行。顾客在手机浏览器里读不到版本名，同名的教材还是分不出来。
+之前（§14 的 web m26）只在 1440 px 宽度下验过，没看到。细节见
+`docs/evidence/textbook-mirror-course-manage-2026-12/README.md` §6.6。
+
+| 服务 | tag | image ID | 构建时间（UTC） | 来源 |
+|---|---|---|---|---|
+| api | `aios/api:m31-production-v1` | `sha256:d0a94c61d45b5728f32298d0f1f1a351c5cbe70d066606257144e01b089e27dc` | （不变，见 §14） | main `bde264dd` |
+| web | `aios/web:m27-production-v1` | `sha256:7bb674b1d4c80cdc6e1895cd5b150b96bb98fa34f288d5de73286b3148b0d846` | 2026-12-08 20:49:42 | main `509bbca7`（#578 合并提交；相对 m26 只多这一个 Web 改动） |
+
+- **切换前核对**：镜像内编译产物——样式表含 `.flex-wrap` / `.basis-56` / `.gap-y-2` / `.break-words` 四条规则，
+  JS 分块里有新的结果行类名、没有旧的；一次性容器冒烟 `/aios` 200、根路径 404（`/aios` 基础路径生效）、
+  提供出来的样式表含新规则与主题令牌。
+- 修法先在真实的生产页面上用注入样式预验（390 px 文字区 64 → 296 px；1440 px 布局不变），再改代码、构建。
+- 切换：pin 备份到 `artifacts/ops/m27-web-cutover/20261209-045111/`（gitignored），`AIOS_WEB_IMAGE_TAG`
+  m26 → m27，只重建 web，04:51:40–04:51:41（+08:00）；api 容器未受影响（仍是 02:04:04 启动的那个，
+  整批预取在里面继续跑）。
+- 切换后：本机与公网 `/aios` 200（`/aios/` → 301 → `/aios`），样式表 `39-3kyuj7w3ol.css`（38,071 字节，
+  immutable）含新规则；真实浏览器对生产在 390 px 与 1440 px 两个宽度下复验——手机宽度下书名 / 版本 / 学段
+  三行都不再截断（文字区 296 px，行高 124，操作区在下一行），桌面宽度布局不变（文字区 691 px，行高 72）。
+- 不再使用的镜像：web `m26-production-v1` = `sha256:af9f60cf870453dea0a0c87742a6fe97fa98ed8069f7e30718c5563dfe5ec4e0`
+  （main `bde264dd`，02:10:06–04:51:41 在线）。
+- drift-watch 锚点同步：旧锚点 pass=26 fail=2（web tag/digest），新锚点 pass=28 fail=0（drift=false）。
