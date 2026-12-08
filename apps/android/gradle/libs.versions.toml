@@ -1,7 +1,7 @@
 # M12-01 Android App Shell：依赖版本单一真相源（全部固定，不用动态版本）。
 [versions]
 agp = "8.13.1"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 # 2026-12 升级到 compileSdk 36 + AGP 8.13 可用的最新稳定线（Compose 1.12 / M3 1.5 / Navigation 2.10
 # 起 aar-metadata 要求 minCompileSdk=37 + AGP 9.1，随 AGP 9 迁移单独处理）
 coreKtx = "1.17.0"
