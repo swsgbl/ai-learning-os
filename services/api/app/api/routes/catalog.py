@@ -7,7 +7,7 @@
 - GET  /api/v1/catalog/resources/{id} —— 条目详情（含许可状态与外链）。
 
 安全边界：
-- 同步走 require_admin（目录事实源是管理操作——普通用户只读）；
+- 同步与整批预取走 require_admin（目录事实源是管理操作——普通用户只读）；
 - tree 抓取经 httpx（可注入 transport 打桩；GitHub API 域名 allowlist
   固定 api.github.com——SSRF 面收敛为常量，不接受任意 URL 注入）；
 - 未知许可条目 permission=metadata_only（审计 02 §3）——响应不含
@@ -31,6 +31,8 @@ from app.db.orm import (
     ResourceRecordRow,
 )
 from app.domain.catalog import SYNC_COUNTERS, CatalogSyncError, summarize_sync
+from app.domain.textbook_mirror import prefetch_sort_key
+from app.parsing.textbook_mirror import MirrorTarget, PrefetchBusyError, TextbookMirror
 
 router = APIRouter(prefix="/api/v1/catalog", tags=["catalog"])
 
@@ -45,6 +47,11 @@ _PROVIDER_NAME = "ChinaTextbook"
 
 def _now() -> datetime:
     return datetime.now(tz=UTC)
+
+
+def _sized(base: dict, key: str, value: int | None) -> dict:
+    """大小只在 tree 给了的时候记——没给不虚构 0（导入进度条靠它算「共多少」）。"""
+    return {**base, key: value} if value is not None else base
 
 
 # ---------------------------------------------------------------- 同步（管理员）
@@ -180,8 +187,10 @@ async def create_sync_run(payload: SyncRunRequest, request: Request) -> SyncRunO
             seen_paths.add(entry.source_path)
             raw_url = f"{_RAW_BASE}/{commit_sha}/{entry.source_path}"
             parts_manifest = [
-                {"part_index": p.part_index, "source_path": p.source_path} for p in entry.parts
+                _sized({"part_index": p.part_index, "source_path": p.source_path}, "size", p.size_bytes)
+                for p in entry.parts
             ]
+            metadata = _sized({"source_blob_count": len(entry.parts)}, "size_bytes", entry.size_bytes)
             prior = existing.get(entry.source_path)
             if prior is None:
                 record_id = f"rr_{uuid.uuid4().hex[:22]}"
@@ -202,7 +211,7 @@ async def create_sync_run(payload: SyncRunRequest, request: Request) -> SyncRunO
                         mime_type=entry.mime_type,
                         source_commit_sha=commit_sha,
                         parts_json=parts_manifest,
-                        metadata_json={"source_blob_count": len(entry.parts)},
+                        metadata_json=metadata,
                         created_at=now,
                         updated_at=now,
                     )
@@ -211,10 +220,14 @@ async def create_sync_run(payload: SyncRunRequest, request: Request) -> SyncRunO
                     (record_id, {"status": provider.policy_default})
                 )
                 counters["created"] = counters.get("created", 0) + 1
-            elif prior.source_commit_sha != commit_sha:
+            elif prior.source_commit_sha != commit_sha or (
+                entry.size_bytes is not None and "size_bytes" not in (prior.metadata_json or {})
+            ):
+                # commit 变了，或者同一 commit 但旧目录没记大小（书架进度条要有「共多少」）
                 prior.source_commit_sha = commit_sha
                 prior.source_url = raw_url
                 prior.parts_json = parts_manifest
+                prior.metadata_json = metadata
                 prior.updated_at = now
                 counters["updated"] = counters.get("updated", 0) + 1
             else:
@@ -395,4 +408,128 @@ async def get_resource(resource_id: str, request: Request) -> ResourceOut:
         if row is None:
             raise HTTPException(status_code=404, detail="目录条目不存在")
         return await _resource_out(session, row)
+
+
+# ---------------------------------------------------------------- 整批预取（管理员）
+
+
+class PrefetchRequest(BaseModel):
+    #: 空 = 全部学段 / 全部学科
+    stage: str = Field(default="", max_length=32)
+    subject: str = Field(default="", max_length=64)
+    #: 0 = 不限
+    limit: int = Field(default=0, ge=0, le=5000)
+
+
+class PrefetchRunOut(BaseModel):
+    id: str
+    #: running / done / cancelled / interrupted（服务重启带走的是 interrupted）
+    status: str
+    stage: str
+    subject: str
+    total: int
+    #: 已处理的本数（命中缓存与失败都算）
+    done: int
+    cached: int
+    failed: int
+    bytes_done: int
+    current: dict | None = None
+    errors: list[dict] = []
+    started_at: str = ""
+    finished_at: str = ""
+
+
+def _prefetch_out(run, mirror: TextbookMirror) -> PrefetchRunOut:
+    current = dict(run.current) if run.current else None
+    if current is not None and run.status == "running":
+        # 在下那一本的实时进度只在内存里（下载线程逐块上报）——展示时并进来
+        live = mirror.progress_of(current["resource_id"])
+        if live is not None:
+            current["parts_fetched"] = live.parts_fetched
+            current["bytes_fetched"] = live.bytes_fetched
+            current["bytes_total"] = live.total_or_known
+    return PrefetchRunOut(
+        id=run.id,
+        status=run.status,
+        stage=run.stage,
+        subject=run.subject,
+        total=run.total,
+        done=run.done,
+        cached=run.cached,
+        failed=run.failed,
+        bytes_done=run.bytes_done,
+        current=current,
+        errors=list(run.errors),
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+    )
+
+
+def _mirror(request: Request) -> TextbookMirror:
+    mirror = getattr(request.app.state, "textbook_mirror", None)
+    if mirror is None:
+        raise HTTPException(status_code=503, detail="对象存储未配置（本部署无教材镜像）")
+    return mirror
+
+
+@router.post("/prefetch-runs", response_model=PrefetchRunOut, status_code=201)
+async def create_prefetch_run(payload: PrefetchRequest, request: Request) -> PrefetchRunOut:
+    """整批预取：把目录教材顺序下载进服务端共享缓存。
+
+    之后的流程全是「我方服务器 → 顾客手机」：顾客搜索 → 取回 → 缓存到本机，
+    不再依赖顾客导入时现去 GitHub 拉（现网实测代理上游断了就全体失败）。
+    已入库的书瞬间跳过——同一批重跑即续传。
+    """
+    await require_admin(request)
+    mirror = _mirror(request)
+    async with request.app.state.sessionmaker() as session:
+        query = select(ResourceRecordRow).where(ResourceRecordRow.provider_id == _PROVIDER_ID)
+        if payload.stage:
+            query = query.where(ResourceRecordRow.education_stage == payload.stage)
+        if payload.subject:
+            query = query.where(ResourceRecordRow.subject == payload.subject)
+        rows = (await session.execute(query)).scalars().all()
+    ordered = sorted(
+        rows,
+        key=lambda row: prefetch_sort_key(row.education_stage, row.subject, row.source_path),
+    )
+    if payload.limit:
+        ordered = ordered[: payload.limit]
+    targets = [MirrorTarget.from_catalog(row) for row in ordered]
+    try:
+        run = await mirror.start_prefetch(targets, stage=payload.stage, subject=payload.subject)
+    except PrefetchBusyError as cause:
+        raise HTTPException(status_code=409, detail=str(cause)) from cause
+    return _prefetch_out(run, mirror)
+
+
+@router.get("/prefetch-runs/latest", response_model=PrefetchRunOut)
+async def get_latest_prefetch_run(request: Request) -> PrefetchRunOut:
+    await require_admin(request)
+    mirror = _mirror(request)
+    run = await mirror.latest_prefetch()
+    if run is None:
+        raise HTTPException(status_code=404, detail="还没有跑过整批预取")
+    return _prefetch_out(run, mirror)
+
+
+@router.get("/prefetch-runs/{run_id}", response_model=PrefetchRunOut)
+async def get_prefetch_run(run_id: str, request: Request) -> PrefetchRunOut:
+    await require_admin(request)
+    mirror = _mirror(request)
+    run = await mirror.load_prefetch(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="预取任务不存在")
+    return _prefetch_out(run, mirror)
+
+
+@router.post("/prefetch-runs/{run_id}/cancel", response_model=PrefetchRunOut)
+async def cancel_prefetch_run(run_id: str, request: Request) -> PrefetchRunOut:
+    """取消整批预取：正在下的那一本下完就停（可能有用户在搭车），已入库的不动。"""
+    await require_admin(request)
+    mirror = _mirror(request)
+    current = await mirror.load_prefetch(run_id)
+    if current is None:
+        raise HTTPException(status_code=404, detail="预取任务不存在")
+    return _prefetch_out(await mirror.cancel_prefetch() or current, mirror)
 

@@ -126,4 +126,8 @@ describe("SW 注册组件契约", () => {
   it("注册作用域显式使用 SW_REGISTER_SCOPE", () => {
     expect(REGISTER_SOURCE).toContain("SW_REGISTER_SCOPE");
   });
+
+  it("开发模式不注册（SW 会缓存上一版脚本，让真浏览器验收看到旧界面）", () => {
+    expect(REGISTER_SOURCE).toMatch(/if \(process\.env\.NODE_ENV === "development"\) return;/);
+  });
 });

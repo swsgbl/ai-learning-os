@@ -24,6 +24,7 @@ import com.ailearningos.app.ui.session.SessionViewModel
 import com.ailearningos.app.ui.settings.SettingsViewModel
 import com.ailearningos.app.ui.study.StudyViewModel
 import com.ailearningos.app.ui.voice.VoiceEntry
+import com.ailearningos.app.ui.voice.VoicePickerViewModel
 import com.ailearningos.app.ui.voice.VoiceViewModel
 
 /**
@@ -113,6 +114,12 @@ class AiosViewModelFactory(
             modelClass.isAssignableFrom(ReviewViewModel::class.java) -> ReviewViewModel(
                 exam = container.examGateway,
                 examId = handle.get<String>(KEY_EXAM_ID).orEmpty(),
+            ) as T
+
+            modelClass.isAssignableFrom(VoicePickerViewModel::class.java) -> VoicePickerViewModel(
+                voice = container.voiceGateway,
+                exam = container.examGateway,
+                resumeStore = container.voiceResumeStore,
             ) as T
 
             modelClass.isAssignableFrom(VoiceViewModel::class.java) -> VoiceViewModel(

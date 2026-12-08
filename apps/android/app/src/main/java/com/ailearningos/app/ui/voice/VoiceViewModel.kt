@@ -220,7 +220,10 @@ class VoiceViewModel(
     // ---------- 进入流程 ----------
     /** 点击试卷开语音陪练：本地若有恢复槽先尝试续接（能恢复才续），否则开新 */
     private suspend fun startOrResume(paperId: String) {
-        val slot = resumeStore.load()
+        // 只续「这份试卷」上次的会话。槽位只有一个、记着最近一次陪练——不看是哪份卷就续，
+        // 点 B 卷的「语音陪练」会把 A 卷没听完的题端上来（真机实测）。旧版本存的槽不带
+        // paperId（null），认不出是哪份卷：同样不续，按点击的意图开新的。
+        val slot = resumeStore.load()?.takeIf { it.paperId == paperId }
         if (slot != null) {
             when (tryResume(slot.sessionId)) {
                 ResumeOutcome.Adopted -> return
@@ -263,7 +266,9 @@ class VoiceViewModel(
         // 语音会话必须挂在进行中的考试上：先开考（服务端权威），再建语音会话
         val examSession = exam.startExam(paperId)
         val session = voice.createSession(examSession.examId)
-        resumeStore.save(VoiceResumeSlot(sessionId = session.sessionId, examId = session.examId))
+        resumeStore.save(
+            VoiceResumeSlot(sessionId = session.sessionId, examId = session.examId, paperId = paperId),
+        )
         adoptResume(voice.resume(session.sessionId), restored = false)
     }
 

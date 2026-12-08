@@ -7,6 +7,7 @@ import com.ailearningos.app.core.BaseUrlValidation
 import com.ailearningos.app.data.local.SettingsStore
 import com.ailearningos.app.data.remote.AiosApi
 import com.ailearningos.app.data.remote.ApiClientFactory
+import okhttp3.OkHttpClient
 
 /**
  * API 地址解析（M12-01）：
@@ -39,9 +40,13 @@ class ApiProvider(
     private val tokenCache: SessionTokenCache,
     /** 装配点（测试可注入带观测的 OkHttp 客户端；生产用 [ApiClientFactory]） */
     private val apiFactory: (baseUrl: String, tokenProvider: () -> String?) -> AiosApi = ApiClientFactory::create,
+    /** 下载客户端装配点（测试可注入；生产用 [ApiClientFactory.createDownloadClient]） */
+    private val downloadClientFactory: (tokenProvider: () -> String?) -> OkHttpClient =
+        ApiClientFactory::createDownloadClient,
 ) {
     @Volatile
     private var cached: Pair<String, AiosApi>? = null
+    private var cachedDownload: Pair<String, OkHttpClient>? = null
 
     suspend fun get(): AiosApi {
         // 请求头的 token 是同步读的（peek，未加载时为 null）：发任何请求前先把本机 token 读进内存。
@@ -53,5 +58,15 @@ class ApiProvider(
         val api = apiFactory(baseUrl) { tokenCache.peek() }
         cached = baseUrl to api
         return api
+    }
+
+    /** 非 JSON 的大文件下载（教材取回本机）：与 API 同一个 base URL、同一套鉴权头。 */
+    suspend fun downloadClient(): Pair<String, OkHttpClient> {
+        tokenCache.ensureLoaded()
+        val baseUrl = config.resolve()
+        cachedDownload?.let { (url, client) -> if (url == baseUrl) return url to client }
+        val client = downloadClientFactory { tokenCache.peek() }
+        cachedDownload = baseUrl to client
+        return baseUrl to client
     }
 }

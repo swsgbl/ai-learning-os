@@ -13,6 +13,7 @@ from app.api.routes.auth import require_user
 from app.api.routes.catalog import router as catalog_router
 from app.api.routes.citation_eval import router as citation_eval_router
 from app.api.routes.concepts import router as concepts_router
+from app.api.routes.course_manage import router as course_manage_router
 from app.api.routes.course_workflow import router as course_workflow_router
 from app.api.routes.courses import router as courses_router
 from app.api.routes.eval import router as eval_router
@@ -45,11 +46,13 @@ from app.core.logging import configure_logging, request_id_var
 from app.core.security import validate_auth_secret, validate_exposure
 from app.db.session import create_engine, is_sqlite, make_sessionmaker, prepare_database
 from app.domain.rubric_grader import make_rubric_judge
+from app.domain.textbook_mirror import PartFetcher
 from app.domain.voice_runtime_manager import VoiceRuntimeManager
 from app.domain.voice_subscriber_factory import ControlledVoiceSubscriberFactory
 from app.domain.web_gate import RateLimiter
 from app.ops.readiness import Check, CheckOutcome, evaluate_checks
 from app.parsing.registry import make_default_registry
+from app.parsing.textbook_mirror import TextbookMirror, default_fetcher_factory
 from app.parsing.worker import ParseWorker
 from app.repositories.ai_provider_secrets import AiProviderSecretsRepository
 from app.repositories.audit import AuditRepository
@@ -58,6 +61,7 @@ from app.repositories.concept_dag import ConceptDagRepository
 from app.repositories.course_generation_drafts import CourseGenerationDraftRepository
 from app.repositories.course_import_drafts import CourseImportDraftRepository
 from app.repositories.eval_runs import EvalRunRepository
+from app.repositories.ingest_jobs import IngestJobRepository
 from app.repositories.memory import MemoryRepository
 from app.repositories.misconceptions import MisconceptionRepository
 from app.repositories.paper_question_drafts import PaperQuestionDraftRepository
@@ -84,6 +88,7 @@ def create_app(
     *,
     voice_subscriber_factory: ControlledVoiceSubscriberFactory | None = None,
     voice_pipeline_factory: Callable[[VoiceRuntimeManager], object] | None = None,
+    textbook_fetcher_factory: Callable[[], PartFetcher] | None = None,
 ) -> FastAPI:
     # M14-262：受控订阅者工厂显式可选注入——非 None 必须是
     # ControlledVoiceSubscriberFactory 实例，在返回 app 之前确定性
@@ -216,6 +221,17 @@ def create_app(
         app.state.chunks = chunks if resolved_url else None
         app.state.parse_jobs = parse_jobs if resolved_url else None
         app.state.worker = worker if resolved_url else None
+        # 教材共享镜像下载器：lifespan 拥有恰一个实例（同 ParseWorker）。
+        # 下载器工厂可注入（测试不打真网）；缺省按出站代理环境变量装配。
+        textbook_mirror = None
+        if resolved_url:
+            textbook_mirror = TextbookMirror(
+                IngestJobRepository(sessionmaker),
+                resources,
+                objects,
+                textbook_fetcher_factory or default_fetcher_factory(),
+            )
+        app.state.textbook_mirror = textbook_mirror
         # M14-259：语音运行时管理器——lifespan 显式拥有恰一个实例
         # （零模块级单例；快照状态经 manager 自身 snapshot() 透出，无
         # 包装状态）。当前**未注册任何生产订阅者工厂**——这是 lifespan
@@ -247,6 +263,8 @@ def create_app(
                 for session_id in list(getattr(voice_pipeline, "_sessions", {})):
                     await voice_pipeline.close_session(session_id)
             await voice_runtime_manager.close()
+            if textbook_mirror is not None:
+                await textbook_mirror.shutdown()
         if resolved_url:
             await worker.stop()
             await engine.dispose()
@@ -312,6 +330,7 @@ def create_app(
     app.include_router(exams_router)
     app.include_router(concepts_router)
     app.include_router(course_workflow_router)
+    app.include_router(course_manage_router)
     app.include_router(variant_generator_router)
     app.include_router(eval_router)
     app.include_router(voice_eval_router)

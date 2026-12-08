@@ -4,10 +4,21 @@
 - POST /api/v1/library/imports —— 从目录条目发起私有导入（Mode B）：
   用户显式声明使用权限（permission_statement 必填 true——审计 02
   §3「用户确认其具有相应使用权限」）；服务端按目录条目的 pin-commit
-  raw URL 下载分片（**不接受用户传 URL**——SSRF 面收敛到目录事实源），
-  数值序 SHA256 逐片+整体双算，二进制拼接校验 PDF 魔数，落 ObjectStore
-  用户命名空间；同 (owner, resource) 重复导入幂等返回既有 job。
-- GET  /api/v1/library/imports/{job_id} —— 任务状态（含失败原因如实）。
+  拉取分片（**不接受用户传 URL**——SSRF 面收敛到目录事实源），数值序
+  逐片限大小，拼接校验 PDF 魔数与 sha256，落对象存储；同 (owner,
+  resource) 重复导入幂等返回既有 job，失败态再点一次即重新排队。
+- GET  /api/v1/library/imports/{job_id} —— 任务状态（进度与失败原因如实）。
+- GET  /api/v1/library/imports/{job_id}/file —— 取回 PDF（客户端缓存到
+  本机离线打开；支持 Range 断点续传）。
+
+下载怎么跑（2026-12 真机反馈「手机端下载不了」之后重做）：
+- 目录教材的字节对所有用户相同 → 服务端共享镜像缓存，整站一本书只下
+  一次（domain/textbook_mirror.py），管理员可整批预取；
+- 下载在后台任务里进行、逐块回传字节进度（响应里的 bytes_fetched /
+  bytes_total）。请求内最多等 IMPORT_WAIT_SECONDS 秒：绝大多数书
+  （< 50 MB）当场 ready；大书带着进度返回，客户端轮询；
+- 停在 queued/downloading 的任务在轮询时重新排队——进程重启后没有内存态
+  可恢复，这是恢复入口（缓存已完整则立即就绪，不重下）。
 
 安全边界：
 - 每次读取校验 owner（blob 私有——key 命名空间不是授权依据）；
@@ -19,9 +30,10 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, datetime
+from urllib.parse import quote
 
-import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
@@ -42,20 +54,22 @@ from app.api.routes.learning import (
     import_source_refs_from_textbook,
     publish_question,
 )
-from app.db.orm import ContentBlobRow, IngestJobRow, ResourceRecordRow
-from app.domain.ingest import (
-    PartManifest,
-    assemble_pdf,
-    enforce_size_limit,
-)
+from app.db.orm import IngestJobRow, ResourceRecordRow
+from app.domain.textbook_mirror import RangeNotSatisfiable, parse_byte_range
 from app.llm.gateway import ChatMessage, LlmGateway, LlmUnavailable
 from app.parsing.chunking import chunk_blocks
 from app.parsing.ocr import DEFAULT_MAX_OCR_PAGES
-from app.storage.objectstore import MemoryObjectStore
+from app.parsing.textbook_mirror import LiveProgress, MirrorTarget, TextbookMirror
+from app.repositories.ingest_jobs import WAITING_STATUSES, IngestJobRepository
 
 router = APIRouter(prefix="/api/v1/library", tags=["library"])
 
-_RAW_BASE = "https://raw.githubusercontent.com/TapXWorld/ChinaTextbook"
+#: 请求内等待下载完成的上限（秒）。不贴近网关读超时；超出的书带着进度返回
+IMPORT_WAIT_SECONDS = 20.0
+#: 状态轮询最多等多久（秒）：等价于长轮询——缓存已完整时一次轮询就看到就绪，
+#: 下载中则到点带着最新进度返回
+POLL_WAIT_SECONDS = 2.0
+_FILE_CHUNK_BYTES = 1024 * 1024
 
 
 def _now() -> datetime:
@@ -81,53 +95,77 @@ class ImportJobOut(BaseModel):
     title: str = ""
     parse_status: str = ""
     concept_counts: str = ""
+    #: 服务器入库中的字节级进度（只在等待下载时有值）：已下载多少、共多少
+    #: （共多少 = 目录记的大小，或上游已声明的部分——后面的片没开始就还不全）
+    bytes_fetched: int | None = None
+    bytes_total: int | None = None
 
 
 def _job_out(row: IngestJobRow) -> ImportJobOut:
+    live: LiveProgress | None = getattr(row, "_live_cache", None)
     return ImportJobOut(
         id=row.id,
         resource_id=row.resource_id,
         status=row.status,
         parts_total=row.parts_total,
-        parts_fetched=row.parts_fetched,
+        parts_fetched=live.parts_fetched if live is not None else row.parts_fetched,
         sha256=row.sha256,
         size_bytes=row.size_bytes,
         error=row.error,
-        title=getattr(row, "_title_cache", ""),
+        title=getattr(row, "_title_cache", "") or getattr(row, "_catalog_title_cache", ""),
         parse_status=getattr(row, "_parse_cache", ""),
         concept_counts=getattr(row, "_concepts_cache", ""),
+        bytes_fetched=live.bytes_fetched if live is not None else None,
+        bytes_total=live.total_or_known if live is not None else None,
     )
 
 
-def _download_parts(
-    commit_sha: str, manifest: PartManifest, *, transport: httpx.BaseTransport | None = None
-) -> list[bytes]:
-    """按数值序串行下载分片（raw URL 由服务端构造——不接受外部 URL）。
+def _track_live(row: IngestJobRow, mirror: TextbookMirror | None) -> IngestJobRow:
+    """等待下载的任务带上内存里的实时进度（分片没下完也看得见字节在涨）。"""
+    row._live_cache = (  # type: ignore[attr-defined]
+        mirror.progress_of(row.resource_id)
+        if mirror is not None and row.status in WAITING_STATUSES
+        else None
+    )
+    return row
 
-    出网代理：LIBRARY_OUTBOUND_PROXY 显式优先，回落 LLM_OUTBOUND_PROXY
-    （同一部署隧道——国内直连 raw.githubusercontent 实测不可达，live
-    2026-10-23：SSL connect error）。域固定 raw.githubusercontent.com
-    ——代理只用于该 allowlist 域，不作用于任意目标。
+
+def _mirror(request: Request) -> TextbookMirror:
+    mirror = getattr(request.app.state, "textbook_mirror", None)
+    if mirror is None:
+        raise HTTPException(status_code=503, detail="对象存储未配置（本部署无私有导入）")
+    return mirror
+
+
+async def _settle(
+    mirror: TextbookMirror,
+    jobs: IngestJobRepository,
+    target: MirrorTarget,
+    job_id: str,
+    owner: str | None,
+    *,
+    wait: float,
+) -> IngestJobRow | None:
+    """保证镜像任务在跑并（至多 wait 秒）等它，返回任务行的最新状态。
+
+    任务已结束而任务行还在等（搭车太晚，错过了就绪回写）就再排一次——
+    此时缓存已完整，第二次立即就绪。
     """
-    import os
-
-    proxy = os.environ.get("LIBRARY_OUTBOUND_PROXY") or os.environ.get("LLM_OUTBOUND_PROXY")
-    chunks: list[bytes] = []
-    accumulated = 0
-    with httpx.Client(
-        transport=transport, timeout=120.0, trust_env=True, follow_redirects=True, proxy=proxy
-    ) as client:
-        for index, part_path in manifest.entries:
-            url = f"{_RAW_BASE}/{commit_sha}/{part_path}"
-            resp = client.get(url)
-            resp.raise_for_status()
-            accumulated += len(resp.content)
-            # 逐片累积限流（先下后限=可先耗尽内存——安全审查修复）：
-            # 超限立即中止，不等全部片落内存
-            enforce_size_limit(accumulated)
-            chunks.append(resp.content)
-            _ = index
-    return chunks
+    for _ in range(2):
+        task = mirror.ensure(target, urgent=True)
+        await asyncio.wait({task}, timeout=wait)
+        if not task.done():
+            break
+        if task.cancelled():
+            raise HTTPException(status_code=503, detail="导入被中断（服务重启）——请重试")
+        cause = task.exception()
+        if cause is not None:
+            detail = str(cause) or type(cause).__name__
+            raise HTTPException(status_code=502, detail=f"导入失败：{detail[:200]}") from cause
+        row = await jobs.get_owned(job_id, owner)
+        if row is None or row.status not in WAITING_STATUSES:
+            break
+    return await jobs.get_owned(job_id, owner)
 
 
 @router.post("/imports", response_model=ImportJobOut, status_code=201)
@@ -139,177 +177,233 @@ async def create_import(payload: ImportRequest, request: Request) -> ImportJobOu
             status_code=422,
             detail="私有导入需先确认你对所选内容具有合法使用权（permission_statement=true）",
         )
+    mirror = _mirror(request)
+    if owner is None:
+        # 私有导入按用户归属（ingest_jobs.owner_id 非空）——免登录的本地模式做不了
+        raise HTTPException(status_code=422, detail="私有导入需要登录后进行（当前部署未开启登录）")
+    jobs = IngestJobRepository(request.app.state.sessionmaker)
     async with request.app.state.sessionmaker() as session:
         resource = await session.get(ResourceRecordRow, payload.resource_id)
         if resource is None:
             raise HTTPException(status_code=404, detail="目录条目不存在")
-        # 幂等：同 (owner, resource) 已有 job → 返回既有（含失败态——如实）
-        existing = (
-            await session.execute(
-                select(IngestJobRow).where(
-                    (IngestJobRow.owner_id == owner)
-                    & (IngestJobRow.resource_id == payload.resource_id)
-                )
-            )
-        ).scalar_one_or_none()
-        if existing is not None:
-            return _job_out(existing)
-        job = IngestJobRow(
-            id=f"ij_{uuid.uuid4().hex[:22]}",
-            owner_id=owner,
-            resource_id=resource.id,
-            status="queued",
-            parts_total=len(resource.parts_json or []),
-            created_at=_now(),
-            updated_at=_now(),
-        )
-        session.add(job)
-        await session.commit()
-    job_id = job.id
+        target = MirrorTarget.from_catalog(resource)
+        catalog_title = resource.title
 
-    manifest = PartManifest(
-        entries=tuple(
-            (int(p["part_index"]), p["source_path"])
-            for p in (resource.parts_json or [{"part_index": 1, "source_path": resource.source_path}])
-        )
-    )
     try:
-        manifest.validate_continuity()
+        target.manifest.validate_continuity()
     except ValueError as cause:
-        await _fail_job(request, job_id, "incomplete_parts", str(cause))
-        raise HTTPException(status_code=409, detail=str(cause)) from cause
-    try:
-        # 下载/拼接为同步阻塞 IO——线程池执行（事件循环不阻塞：
-        # 与 LLM 调用同款 asyncio.to_thread 模式）
-        parts = await asyncio.to_thread(_download_parts, resource.source_commit_sha, manifest)
-        total = sum(len(p) for p in parts)
-        enforce_size_limit(total)
-        assembled, digest = await asyncio.to_thread(assemble_pdf, parts)
-    except (ValueError, httpx.HTTPError) as cause:
-        detail = str(cause) or type(cause).__name__
-        status = "incomplete_parts" if "片" in detail else "failed"
-        await _fail_job(request, job_id, status, detail[:500])
-        raise HTTPException(status_code=502, detail=f"导入失败：{detail[:200]}") from cause
-
-    catalog_title = resource.title  # session 存活期读取（提交后 detached）
-    catalog_url = resource.source_url
-    store = getattr(request.app.state, "objects", None) or MemoryObjectStore()
-    object_key = f"private/{owner}/{resource.id}/{digest}.pdf"
-    store.put(object_key, assembled, content_type="application/pdf")
-    async with request.app.state.sessionmaker() as session:
-        row = await session.get(IngestJobRow, job_id)
-        assert row is not None
-        row.status = "ready"
-        row.parts_fetched = len(parts)
-        row.sha256 = digest
-        row.size_bytes = len(assembled)
-        row.assembled_object_key = object_key
-        row.updated_at = _now()
-        session.add(
-            ContentBlobRow(
-                id=f"cb_{uuid.uuid4().hex[:22]}",
-                owner_id=owner,
-                resource_id=resource.id,
-                job_id=job_id,
-                owner_scope="user_private",
-                object_key=object_key,
-                sha256=digest,
-                size_bytes=len(assembled),
-                mime_type="application/pdf",
-                created_at=_now(),
+        # 目录层缺口（缺片/重复片）：如实落失败态后拒绝——不虚构完整
+        job = await jobs.find(owner, payload.resource_id)
+        if job is None:
+            job = await jobs.create(
+                owner_id=owner, resource_id=payload.resource_id, parts_total=len(target.parts)
             )
+        await jobs.mark_failed(job.id, "incomplete_parts", str(cause))
+        raise HTTPException(status_code=409, detail=str(cause)) from cause
+
+    # 幂等：同 (owner, resource) 已有 job → 沿用；失败态再点一次 = 重新排队
+    job = await jobs.find(owner, payload.resource_id)
+    if job is None:
+        job = await jobs.create(
+            owner_id=owner, resource_id=payload.resource_id, parts_total=len(target.parts)
         )
-        await session.commit()
-        # M18-004：导入完成即登记 resources 体系（内容寻址去重 + chunks/
-        # evidence 挂载点 + parse_status 生命周期）；幂等 by (owner, hash)
-        from app.domain.license import LicenseState
-        from app.domain.resource import ResourceRecord
-        from app.repositories.resources import ResourceRepository
-
-        repo = ResourceRepository(request.app.state.sessionmaker)
-        await repo.create(
-            ResourceRecord(
-                id=f"res_{uuid.uuid4().hex[:20]}",
-                media_type="pdf",
-                title=catalog_title or resource.id,
-                content_hash=digest,
-                storage_key=object_key,
-                size_bytes=len(assembled),
-                fetched_at=_now(),
-                url=catalog_url,
-                access_state="private_import",
-                license_state=LicenseState.UNKNOWN,  # 用户声明权利——许可状态未知如实
-                content_type="application/pdf",
-            ),
-            owner_id=owner,
-        )
-        return _job_out(row)
-
-
-async def _fail_job(request: Request, job_id: str, status: str, detail: str) -> None:
-    async with request.app.state.sessionmaker() as session:
-        row = await session.get(IngestJobRow, job_id)
-        assert row is not None
-        row.status = status
-        row.error = detail[:500]
-        row.updated_at = _now()
-        await session.commit()
+    elif job.status not in WAITING_STATUSES:
+        job = await jobs.reset_for_retry(job.id)  # 已就绪的原样返回
+    if job.status == "ready":
+        row: IngestJobRow | None = job
+    else:
+        row = await _settle(mirror, jobs, target, job.id, owner, wait=IMPORT_WAIT_SECONDS)
+    if row is None:
+        raise HTTPException(status_code=404, detail="导入任务不存在")
+    row._catalog_title_cache = catalog_title
+    return _job_out(_track_live(row, mirror))
 
 
 @router.get("/imports", response_model=list[ImportJobOut])
 async def list_my_imports(request: Request) -> list[ImportJobOut]:
-    """我的教材导入列表（M19-004 Web 书架数据源——最新在前）。"""
+    """我的教材导入列表（M19-004 书架数据源——最新在前）。
+
+    等待下载的任务顺手重新排队（进程重启后停在那里的任务由此恢复）。
+    """
     await require_user(request)
     owner = current_owner_id(request)
-    async with request.app.state.sessionmaker() as session:
+    sessionmaker = request.app.state.sessionmaker
+    if sessionmaker is None:
+        return []
+    async with sessionmaker() as session:
         rows = (
-            
-                await session.execute(
-                    select(IngestJobRow)
-                    .where(IngestJobRow.owner_id == owner)
-                    .order_by(IngestJobRow.created_at.desc())
-                )
-            
+            await session.execute(
+                select(IngestJobRow)
+                .where(IngestJobRow.owner_id == owner)
+                .order_by(IngestJobRow.created_at.desc())
+            )
         ).scalars().all()
+        if not rows:
+            return []
         from app.db.orm import ConceptCandidateRow, ResourceRow
 
-        out: list[ImportJobOut] = []
-        for row in rows:
-            record = (
-                
+        hashes = [row.sha256 for row in rows if row.sha256]
+        records: dict[str, ResourceRow] = {}
+        counts: dict[str, list[tuple[str, int]]] = {}
+        if hashes:
+            records = {
+                record.content_hash: record
+                for record in (
                     await session.execute(
                         select(ResourceRow).where(
-                            (ResourceRow.content_hash == row.sha256)
-                            & (ResourceRow.owner_id == owner)
+                            (ResourceRow.owner_id == owner)
+                            & (ResourceRow.content_hash.in_(hashes))
                         )
                     )
-                
-            ).scalar_one_or_none()
+                ).scalars()
+            }
+            if records:
+                grouped = (
+                    await session.execute(
+                        select(
+                            ConceptCandidateRow.resource_id,
+                            ConceptCandidateRow.status,
+                            func.count(),
+                        )
+                        .where(
+                            ConceptCandidateRow.resource_id.in_([r.id for r in records.values()])
+                        )
+                        .group_by(ConceptCandidateRow.resource_id, ConceptCandidateRow.status)
+                    )
+                ).all()
+                for resource_id, status, count in grouped:
+                    counts.setdefault(resource_id, []).append((status, count))
+        for row in rows:
+            record = records.get(row.sha256)
             if record is not None:
                 row._title_cache = record.title
                 row._parse_cache = record.parse_status
-                counts = (
-                    await session.execute(
-                        select(ConceptCandidateRow.status, func.count())
-                        .where(ConceptCandidateRow.resource_id == record.id)
-                        .group_by(ConceptCandidateRow.status)
-                    )
-                ).all()
-                row._concepts_cache = " · ".join(f"{s} {c}" for s, c in counts)
-            out.append(_job_out(row))
-        return out
+                row._concepts_cache = " · ".join(f"{s} {c}" for s, c in counts.get(record.id, []))
+        # 等待下载的（重新排队要用）+ 还没有书名的（失败/进行中的任务没有 resources 记录，
+        # 书名回目录条目拿——不能把内部 id 当书名给人看）
+        catalog_ids = {row.resource_id for row in rows if row.status in WAITING_STATUSES}
+        catalog_ids |= {row.resource_id for row in rows if not getattr(row, "_title_cache", "")}
+        resources = (
+            (
+                await session.execute(
+                    select(ResourceRecordRow).where(ResourceRecordRow.id.in_(catalog_ids))
+                )
+            )
+            .scalars()
+            .all()
+            if catalog_ids
+            else []
+        )
+        titles = {record.id: record.title for record in resources}
+        for row in rows:
+            row._catalog_title_cache = titles.get(row.resource_id, "")
+    mirror = getattr(request.app.state, "textbook_mirror", None)
+    if mirror is not None:
+        for resource in resources:
+            mirror.ensure(MirrorTarget.from_catalog(resource), urgent=True)
+    return [_job_out(_track_live(row, mirror)) for row in rows]
 
 
 @router.get("/imports/{job_id}", response_model=ImportJobOut)
 async def get_import(job_id: str, request: Request) -> ImportJobOut:
+    """任务状态（进度如实）。停在等待态的任务在这里重新排队——重启后的恢复入口。"""
     await require_user(request)
     owner = current_owner_id(request)
+    jobs = IngestJobRepository(request.app.state.sessionmaker)
+    row = await jobs.get_owned(job_id, owner)
+    if row is None:
+        raise HTTPException(status_code=404, detail="导入任务不存在")
+    mirror = getattr(request.app.state, "textbook_mirror", None)
     async with request.app.state.sessionmaker() as session:
-        row = await session.get(IngestJobRow, job_id)
-        if row is None or row.owner_id != owner:
-            raise HTTPException(status_code=404, detail="导入任务不存在")
-        return _job_out(row)
+        resource = await session.get(ResourceRecordRow, row.resource_id)
+    if row.status in WAITING_STATUSES and mirror is not None and resource is not None:
+        row = await _settle(
+            mirror, jobs, MirrorTarget.from_catalog(resource), job_id, owner, wait=POLL_WAIT_SECONDS
+        ) or row
+    # 书名始终带上：轮询拿到「已就绪」时 App 直接拿它拼提示（模拟器实测曾显示内部 id）
+    row._catalog_title_cache = resource.title if resource is not None else ""
+    return _job_out(_track_live(row, mirror))
 
+
+def _download_name(title: str) -> str:
+    """Content-Disposition 文件名：去掉路径分隔符与引号/控制字符，统一以 .pdf 结尾。
+
+    目录标题两种形态都有（单片书带 .pdf、分片组不带）——不带重复后缀。
+    """
+    cleaned = "".join(
+        ch for ch in title if ch not in '\\"/:*?"<>|\r\n\x00' and ord(ch) >= 0x20
+    ).strip()
+    if cleaned.lower().endswith(".pdf"):
+        cleaned = cleaned[:-4].strip()
+    return (cleaned[:80] or "textbook") + ".pdf"
+
+
+def _chunks(data: bytes):
+    for offset in range(0, len(data), _FILE_CHUNK_BYTES):
+        yield data[offset : offset + _FILE_CHUNK_BYTES]
+
+
+# HEAD 单独登记并给自己的 operation_id：合成一条 api_route(methods=[GET, HEAD]) 会让
+# OpenAPI 里两个方法共用同一个操作 ID（每次生成 schema 都告警）
+@router.get("/imports/{job_id}/file")
+@router.head("/imports/{job_id}/file", operation_id="head_import_file")
+async def download_import_file(job_id: str, request: Request) -> Response:
+    """取回已就绪教材的 PDF（App 缓存到本机离线打开）。
+
+    - 逐请求校验 owner；未就绪 409、内容对象已不存在 410；
+    - ETag = 内容 sha256（不可变内容，可长缓存）；支持单区间 Range（206/416）。
+    """
+    await require_user(request)
+    owner = current_owner_id(request)
+    sessionmaker = request.app.state.sessionmaker
+    jobs = IngestJobRepository(sessionmaker)
+    job = await jobs.get_owned(job_id, owner)
+    if job is None:
+        raise HTTPException(status_code=404, detail="导入任务不存在")
+    if job.status != "ready" or not job.assembled_object_key:
+        raise HTTPException(status_code=409, detail=f"导入未就绪（{job.status}）——文件还不能取回")
+    store = getattr(request.app.state, "objects", None)
+    if store is None:
+        raise HTTPException(status_code=503, detail="对象存储未配置")
+    async with sessionmaker() as session:
+        catalog = await session.get(ResourceRecordRow, job.resource_id)
+    title = catalog.title if catalog is not None else job.resource_id
+    try:
+        data = await asyncio.to_thread(store.get, job.assembled_object_key)
+    except KeyError as cause:
+        raise HTTPException(status_code=410, detail="内容对象不存在（可能已删除）——请重新导入") from cause
+
+    etag = f'"{job.sha256}"'
+    filename = _download_name(title)
+    headers = {
+        "Accept-Ranges": "bytes",
+        "ETag": etag,
+        "Cache-Control": "private, max-age=31536000, immutable",
+        "Content-Disposition": f"inline; filename=\"textbook.pdf\"; filename*=UTF-8''{quote(filename)}",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    try:
+        byte_range = parse_byte_range(request.headers.get("range"), len(data))
+    except RangeNotSatisfiable as cause:
+        raise HTTPException(
+            status_code=416,
+            detail=str(cause),
+            headers={"Content-Range": f"bytes */{len(data)}"},
+        ) from cause
+    if byte_range is None:
+        status_code, body = 200, data
+    else:
+        status_code = 206
+        headers["Content-Range"] = f"bytes {byte_range.start}-{byte_range.end}/{len(data)}"
+        body = data[byte_range.start : byte_range.end + 1]
+    headers["Content-Length"] = str(len(body))
+    if request.method == "HEAD":
+        return Response(status_code=status_code, headers=headers)
+    return StreamingResponse(
+        _chunks(body), status_code=status_code, headers=headers, media_type="application/pdf"
+    )
 
 
 # ---------------------------------------------------------------- 教材解析（M18-004）

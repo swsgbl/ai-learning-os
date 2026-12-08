@@ -19,6 +19,15 @@
     <!-- 屏幕关了也要讲完这一段：播放期间持有部分唤醒锁 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- 教材缓存交给系统阅读器：Android 11+ 的包可见性规则下，不声明就查不到
+         能打开 PDF 的应用（只是「问一句谁能打开」，不是权限） -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/pdf" />
+        </intent>
+    </queries>
+
     <application
         android:name=".AiosApplication"
         android:allowBackup="false"
@@ -54,6 +63,18 @@
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_file_paths" />
+        </provider>
+
+        <!-- 教材取回本机后交给系统阅读器：仅暴露 files/textbooks/ 下已校验 SHA-256 的 PDF（只读）。
+             用独立子类而不是 androidx 原类：同类名登记两次系统会找错提供方（见 TextbookFileProvider） -->
+        <provider
+            android:name=".data.local.TextbookFileProvider"
+            android:authorities="${applicationId}.textbookfileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/textbook_file_paths" />
         </provider>
     </application>
 

@@ -393,6 +393,13 @@ class LectureCache:
         while len(self._items) > self._capacity:
             self._items.popitem(last=False)
 
+    def drop(self, paper_id: str) -> int:
+        """课程被改过：这份卷的讲稿全部作废（键 = (卷 id, 模型名)，各模型的都清）。"""
+        stale = [key for key in self._items if key[0] == paper_id]
+        for key in stale:
+            del self._items[key]
+        return len(stale)
+
     def __len__(self) -> int:
         return len(self._items)
 

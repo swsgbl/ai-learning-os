@@ -35,6 +35,17 @@ object ApiClientFactory {
             .build()
             .create(AiosApi::class.java)
     }
+
+    /**
+     * 大文件下载用（教材取回本机）：与 API 同一套鉴权头；不限总时长
+     * ——几百 MB 的书按网速走，断了由调用方续传。
+     */
+    fun createDownloadClient(tokenProvider: () -> String?): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .addInterceptor(AuthInterceptor(tokenProvider))
+        .build()
 }
 
 /** 登录后所有请求经此附加 `Authorization: Bearer ...`；无 token 时原样放行 */

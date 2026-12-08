@@ -43,6 +43,9 @@ data class ImportJobDto(
     val title: String = "",
     @SerialName("parse_status") val parseStatus: String = "",
     @SerialName("concept_counts") val conceptCounts: String = "",
+    /** 服务器入库中的字节级进度（只有等服务端下载时才给；「共多少」可能要后面的片开始了才知道） */
+    @SerialName("bytes_fetched") val bytesFetched: Long? = null,
+    @SerialName("bytes_total") val bytesTotal: Long? = null,
 )
 
 @Serializable

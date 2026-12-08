@@ -106,3 +106,24 @@ def test_summarize_sync_requires_pinned_sha() -> None:
     """空 commit_sha 拒绝（审计：不跟随浮动 master）。"""
     with pytest.raises(CatalogSyncError, match="pin"):
         summarize_sync("chinatextbook", "", [("a/b.pdf", "b1", 1)])
+
+
+def test_sizes_carry_through_to_entries() -> None:
+    """tree 给的大小一路带到条目：分片组 = 各片之和；有一片没给就是 None（不虚构）。"""
+    outcome = summarize_sync(
+        "chinatextbook",
+        "abc123",
+        [
+            ("初中/数学/人教版/七年级上册.pdf.1", "b1", 30),
+            ("初中/数学/人教版/七年级上册.pdf.2", "b2", 20),
+            ("大学/高等数学/同济第七版.pdf", "b3", 8),
+            ("高中/物理/人教版/一.pdf.1", "b4", None),
+            ("高中/物理/人教版/一.pdf.2", "b5", 5),
+        ],
+    )
+    by_path = {entry.source_path: entry for entry in outcome.entries}
+
+    grouped = by_path["初中/数学/人教版/七年级上册.pdf"]
+    assert (grouped.size_bytes, [part.size_bytes for part in grouped.parts]) == (50, [30, 20])
+    assert by_path["大学/高等数学/同济第七版.pdf"].size_bytes == 8
+    assert by_path["高中/物理/人教版/一.pdf"].size_bytes is None  # 有一片没给大小：整本不猜

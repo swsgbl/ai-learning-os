@@ -22,6 +22,7 @@ from app.api.routes.auth import (
     require_admin,
 )
 from app.db.orm import CourseGenerationDraftRow, PaperRow
+from app.domain.course_management import paper_profile
 from app.domain.course_workflow import (
     NoCompetencyMatch,
     course_paper_title,
@@ -337,8 +338,8 @@ async def materialize_generation_draft(draft_id: str, request: Request) -> Mater
 
     # 导入器给所有导入卷写的都是占位值（subject=imported、difficulty=unknown、无副标题）；
     # 课程是给人在首页和考场里看的，换成有意义的：难度取各章平均，副标题写课程目标
-    difficulties = [int(chapter.get("difficulty", 3) or 3) for chapter in outline.values()] or [3]
-    average = sum(difficulties) / len(difficulties)
+    # （与课程管理共用同一套规则：course_management.paper_profile）
+    profile = paper_profile(plan)
     async with sessionmaker() as _session:
         await _session.execute(
             _update(CourseGenerationDraftRow)
@@ -350,8 +351,8 @@ async def materialize_generation_draft(draft_id: str, request: Request) -> Mater
             .where(PaperRow.id == paper_id)
             .values(
                 subject=COURSE_PAPER_SUBJECT,
-                difficulty="basic" if average < 2.5 else "core" if average < 3.5 else "advanced",
-                subtitle=f"目标：{(draft.get('goal') or '').strip()}"[:200],
+                difficulty=profile["difficulty"],
+                subtitle=profile["subtitle"],
             )
         )
         await _session.commit()

@@ -62,6 +62,9 @@ interface AiosApi {
     @GET("api/v1/papers/{paperId}/lecture")
     suspend fun paperLecture(@Path("paperId") paperId: String): LectureDto
 
+    @POST("api/v1/papers/{paperId}/manage")
+    suspend fun manageCourse(@Path("paperId") paperId: String, @Body body: CourseManageRequest): CourseManageResponse
+
     @GET("api/v1/exams/history")
     suspend fun examHistory(): ExamHistoryOutDto
 
@@ -258,6 +261,10 @@ interface AiosApi {
 
     @POST("api/v1/library/imports")
     suspend fun createImport(@Body body: ImportRequestDto): ImportJobDto
+
+    /** 任务状态：服务端在后台把书下载进共享缓存，这里轮询进度（parts_fetched/parts_total）。 */
+    @GET("api/v1/library/imports/{job_id}")
+    suspend fun importJob(@Path("job_id") jobId: String): ImportJobDto
 
     @POST("api/v1/library/imports/{job_id}/parse")
     suspend fun parseImport(@Path("job_id") jobId: String): ParseResultDto

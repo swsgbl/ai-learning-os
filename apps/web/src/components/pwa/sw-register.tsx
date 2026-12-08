@@ -10,6 +10,10 @@ export function ServiceWorkerRegister() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (!("serviceWorker" in navigator)) return;
+    // 开发模式不注册（生产构建 NODE_ENV 恒为 production，不受影响）：SW 会把
+    // 上一版脚本缓存住，改动在浏览器里看不到——真浏览器验收会把旧界面当成
+    // 新改动（2026-12 实测踩过）。
+    if (process.env.NODE_ENV === "development") return;
     navigator.serviceWorker.register(SW_REGISTER_SRC, { scope: SW_REGISTER_SCOPE }).catch(
       () => {
         // 静默：SW 注册失败（如非 HTTPS 环境）时 PWA 安装入口仍可用

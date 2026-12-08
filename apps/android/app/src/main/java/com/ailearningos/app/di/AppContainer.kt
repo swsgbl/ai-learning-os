@@ -22,6 +22,7 @@ import com.ailearningos.app.data.VoiceGateway
 import com.ailearningos.app.data.VoiceRepository
 import com.ailearningos.app.data.local.DataStoreExamResumeStore
 import com.ailearningos.app.data.local.DataStoreSettingsStore
+import com.ailearningos.app.data.local.TextbookFileStore
 import com.ailearningos.app.data.local.PrefsCourseProgressStore
 import com.ailearningos.app.data.local.DataStoreVoiceResumeStore
 import com.ailearningos.app.data.local.ExamResumeStore
@@ -99,8 +100,11 @@ class AppContainer(context: Context) {
 
     /** 学习冲刺链路（M16-012）：合同/阶段/前后测全部服务端权威，客户端只投影 */
     val learningGateway: LearningGateway = LearningRepository(apiProvider)
+    /** 教材缓存目录（files/textbooks/）：取回本机的教材在这里，离线可打开 */
+    val textbookFileStore: TextbookFileStore = TextbookFileStore(java.io.File(context.applicationContext.filesDir, "textbooks"))
+
     /** 教材工作流（M20-001）：目录/书架/一键冲刺——服务端权威客户端投影 */
-    val textbookGateway: TextbookGateway = TextbookRepository(apiProvider)
+    val textbookGateway: TextbookGateway = TextbookRepository(apiProvider, textbookFileStore)
 
     /** 录音采集：16kHz/单声道 PCM16 WAV（授权由 UI 层先请求，拒绝则文本作答降级） */
     val audioCaptureEngine: AudioCaptureEngine = AndroidWavCaptureEngine()

@@ -15,21 +15,55 @@ _PDF_PART1 = b"%PDF-1.4 hello "
 _PDF_PART2 = b"world footer"
 
 
+class _FakeFetcher:
+    """替身下载器（不打真网）：按分片清单把预置字节逐片写进 dest 并上报进度。"""
+
+    def __init__(self, parts: list[bytes] | None, error: Exception | None = None) -> None:
+        self._parts = parts or []
+        self._error = error
+
+    def fetch(self, *, commit_sha, manifest, dest, on_progress=None, on_bytes=None, should_stop=None) -> int:
+        if self._error is not None:
+            raise self._error
+        written = 0
+        for done, _index in enumerate(manifest.entries, start=1):
+            if should_stop is not None and should_stop():
+                raise RuntimeError("下载已中止（服务关停）")
+            part = self._parts[done - 1]
+            dest.write(part)
+            written += len(part)
+            if on_progress is not None:
+                on_progress(done, len(manifest.entries))
+        return written
+
+
 class _Env:
     """同库双模式 client 工厂（anon=auth-off 播种；authed=登录导入）。"""
 
-    def __init__(self, tmp_path, tree: list, parts: list[bytes] | None, monkeypatch: pytest.MonkeyPatch):
+    def __init__(
+        self,
+        tmp_path,
+        tree: list,
+        parts: list[bytes] | None,
+        monkeypatch: pytest.MonkeyPatch,
+        fetch_error: Exception | None = None,
+    ):
         from app.core.config import get_settings
 
         self.url = f"sqlite+aiosqlite:///{tmp_path / 'import.db'}"
         import app.api.routes.catalog as catalog_route
-        import app.api.routes.library as library_route
 
         monkeypatch.setattr(catalog_route, "_fetch_tree", lambda *a, **k: ("sha-sync-1", tree))
-        if parts is not None:
-            monkeypatch.setattr(library_route, "_download_parts", lambda c, m, **k: parts)
+        self.parts = parts
+        self.fetch_error = fetch_error
+        self.fetch_count = 0
         get_settings.cache_clear()
         self._get_settings = get_settings
+
+    def fetcher(self) -> _FakeFetcher:
+        """下载器工厂（注入 create_app——后台镜像任务每次下载调一次）。"""
+        self.fetch_count += 1
+        return _FakeFetcher(self.parts, self.fetch_error)
 
     def open_anon(self) -> TestClient:
         return TestClient(create_app(self.url))
@@ -42,7 +76,7 @@ class _Env:
         def _ctx():
             monkeypatch.setenv("AUTH_SECRET", "m18-003-import-secret-0123456789abcd")
             self._get_settings.cache_clear()
-            with TestClient(create_app(self.url)) as client:
+            with TestClient(create_app(self.url, textbook_fetcher_factory=self.fetcher)) as client:
                 tokens = {}
                 for name in ("alice", "bob"):
                     client.post(
@@ -154,25 +188,42 @@ def test_import_missing_part_reports_incomplete(monkeypatch: pytest.MonkeyPatch,
 
 
 def test_import_download_failure_reports_502(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    """下载失败：502 如实（不虚构成功）。"""
-    import httpx
+    """下载失败：502 如实（不虚构成功）；失败原因落在任务行上，再点一次即重新排队。"""
+    from app.domain.textbook_mirror import PartFetchError
 
-    env = _Env(tmp_path, monkeypatch=monkeypatch, tree=[("a/书.pdf", "b1", 1)], parts=None)
-    import app.api.routes.library as library_route
-
-    def _boom(commit, manifest, **kw):
-        raise httpx.ConnectError("network down")
-
-    monkeypatch.setattr(library_route, "_download_parts", _boom)
+    env = _Env(
+        tmp_path,
+        monkeypatch=monkeypatch,
+        tree=[("a/书.pdf", "b1", 1)],
+        parts=None,
+        fetch_error=PartFetchError("分片 a/书.pdf 下载失败（3 轮 × 2 条线路）——线路 proxy：ConnectError"),
+    )
     resource_id = _seed_and_get_resource(env, "书")
     with env.open_authed(monkeypatch) as (client, tokens):
+        header = {"Authorization": f"Bearer {tokens['alice']}"}
         try:
             failed = client.post(
                 "/api/v1/library/imports",
                 json={"resource_id": resource_id, "permission_statement": True},
-                headers={"Authorization": f"Bearer {tokens['alice']}"},
+                headers=header,
             )
             assert failed.status_code == 502
+            assert "导入失败" in failed.json()["detail"]
+
+            # 失败不是终局：修好线路后再点一次，同一个任务重新排队并就绪
+            job = client.get("/api/v1/library/imports", headers=header).json()[0]
+            assert job["status"] == "failed" and "下载失败" in job["error"]
+            env.fetch_error = None
+            env.parts = [_PDF_PART1 + _PDF_PART2]
+            retried = client.post(
+                "/api/v1/library/imports",
+                json={"resource_id": resource_id, "permission_statement": True},
+                headers=header,
+            )
+            assert retried.status_code == 201
+            assert retried.json()["id"] == job["id"]
+            assert retried.json()["status"] == "ready"
+            assert retried.json()["error"] == ""
         finally:
             env.cleanup(monkeypatch)
 

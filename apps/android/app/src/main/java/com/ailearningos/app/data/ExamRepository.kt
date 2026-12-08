@@ -14,6 +14,8 @@ import com.ailearningos.app.data.model.ReportItem
 import com.ailearningos.app.data.model.ReviewQuestion
 import com.ailearningos.app.data.model.QuestionOption
 import com.ailearningos.app.data.remote.StudyViewDto
+import com.ailearningos.app.data.remote.CourseManageRequest
+import com.ailearningos.app.data.remote.CourseManageResponse
 import com.ailearningos.app.data.remote.LectureDto
 import com.ailearningos.app.data.remote.ExamHistoryItemDto
 import com.ailearningos.app.data.remote.AnglesResponse
@@ -49,6 +51,10 @@ interface ExamGateway {
 
     /** AI 讲师讲稿；非定制课程（无课程来源）返回 null */
     suspend fun paperLecture(paperId: String): LectureDto?
+
+    /** 改一门定制课程（改名 / 手改一章 / 加深 / 续章 / 优化）。
+     *  服务端语义（不得在客户端削弱）：改不动时整份课程原样不动，原因在 AppError.userMessage 里如实给出。 */
+    suspend fun manageCourse(paperId: String, request: CourseManageRequest): CourseManageResponse
 
     suspend fun startExam(paperId: String): ExamSession
 
@@ -86,6 +92,9 @@ class ExamRepository(
     } catch (cause: com.ailearningos.app.core.AppError) {
         if (cause.kind == com.ailearningos.app.core.AppErrorKind.NOT_FOUND) null else throw cause
     }
+
+    override suspend fun manageCourse(paperId: String, request: CourseManageRequest): CourseManageResponse =
+        withRemoteError { apiProvider.get().manageCourse(paperId, request) }
 
     override suspend fun startExam(paperId: String): ExamSession = withRemoteError {
         apiProvider.get().startExam(paperId, StartExamRequest(mode = "exam")).toDomain()

@@ -147,16 +147,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-/** 文件下载（与 request 同一套登录态 / 401 跳转 / 错误文案）；返回内容与服务端给的文件名 */
-async function requestBlob(path: string): Promise<{ blob: Blob; filename: string | null }> {
+/** 文件下载（与 request 同一套登录态 / 401 跳转 / 错误文案）；返回内容、服务端给的文件名与原始响应头 */
+async function requestBlob(
+  path: string,
+): Promise<{ blob: Blob; filename: string | null; disposition: string | null }> {
   const response = await fetch(`${API_BASE}${path}`, { credentials: "include", cache: "no-store" });
   if (!response.ok) {
     redirectToLoginWhenUnauthorized(response.status);
     throw await errorFrom(response);
   }
+  const disposition = response.headers.get("Content-Disposition");
   return {
     blob: await response.blob(),
-    filename: filenameFromDisposition(response.headers.get("Content-Disposition")),
+    filename: filenameFromDisposition(disposition),
+    disposition,
   };
 }
 
@@ -185,6 +189,23 @@ function draftEndpoints<T>(base: string) {
       }),
   };
 }
+
+/** 教材导入任务（服务端权威；queued/downloading 进行中，ready 可下载到本机）。 */
+export type ImportJob = {
+  id: string;
+  resource_id: string;
+  status: string;
+  parts_fetched?: number;
+  parts_total?: number;
+  title: string;
+  parse_status: string;
+  concept_counts: string;
+  size_bytes: number;
+  error: string;
+  /** 服务器入库中的字节级进度（只有等服务端下载时才给；「共多少」可能要后面的片开始了才知道） */
+  bytes_fetched?: number | null;
+  bytes_total?: number | null;
+};
 
 export const api = {
   // M16 学习引擎（升级方案 Phase 1-6）
@@ -276,14 +297,20 @@ export const api = {
     scheduleFollowUp: (sprintId: string) =>
       request<ReviewQueueItem[]>(`/api/v1/learning/sprints/${encodeURIComponent(sprintId)}/follow-up/schedule`, { method: "POST" }),
   listImports: () =>
-    request<Array<{ id: string; resource_id: string; status: string; title: string; parse_status: string; concept_counts: string; size_bytes: number; error: string }>>(
+    request<ImportJob[]>(
       `/api/v1/library/imports`,
     ),
   createImport: (resourceId: string) =>
-    request<{ id: string; status: string }>(`/api/v1/library/imports`, {
+    request<ImportJob>(`/api/v1/library/imports`, {
       method: "POST",
       body: JSON.stringify({ resource_id: resourceId, permission_statement: true }),
     }),
+  /** 导入在服务端后台进行（共享镜像缓存）：轮询进度（parts_fetched / parts_total）。 */
+  importJob: (jobId: string) =>
+    request<ImportJob>(`/api/v1/library/imports/${encodeURIComponent(jobId)}`),
+  /** 把已入库的教材从**我方服务器**下载到本机（不跳内容源）。 */
+  downloadImport: (jobId: string) =>
+    requestBlob(`/api/v1/library/imports/${encodeURIComponent(jobId)}/file`),
   parseImport: (jobId: string, opts?: { ocrMaxPages?: number }) =>
     request<{ status: string; chunk_count: number }>(
       `/api/v1/library/imports/${encodeURIComponent(jobId)}/parse${opts?.ocrMaxPages ? `?ocr_max_pages=${opts.ocrMaxPages}` : ""}`,

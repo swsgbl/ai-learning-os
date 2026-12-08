@@ -1,6 +1,8 @@
 package com.ailearningos.app.data
 
 import com.ailearningos.app.data.remote.AiosJson
+import com.ailearningos.app.data.remote.CourseManageRequest
+import com.ailearningos.app.data.remote.CourseManageResponse
 import com.ailearningos.app.data.remote.ExamSessionResponse
 import com.ailearningos.app.data.remote.PaperResponse
 import com.ailearningos.app.data.remote.ReportResponse
@@ -212,6 +214,40 @@ class ExamDtoParsingTest {
         assertNull(domain.items[1].correct)
         assertEquals(1, domain.questions.size)
         assertEquals("B", domain.questions[0].answer)
+    }
+
+    // ---------- 课程管理 ----------
+
+    @Test
+    fun `manage request only carries the fields of its action`() {
+        assertEquals(
+            """{"action":"rename","goal":"学会数据分析"}""",
+            AiosJson.encodeToString(CourseManageRequest(action = "rename", goal = "学会数据分析")),
+        )
+        assertEquals(
+            """{"action":"edit","chapter_no":2,"title":"条件过滤","assessment_stem":"写一个 WHERE 的例子"}""",
+            AiosJson.encodeToString(
+                CourseManageRequest(action = "edit", chapter_no = 2, title = "条件过滤", assessment_stem = "写一个 WHERE 的例子"),
+            ),
+        )
+        assertEquals("""{"action":"extend","count":3}""", AiosJson.encodeToString(CourseManageRequest(action = "extend", count = 3)))
+    }
+
+    @Test
+    fun `manage response carries the receipt and the changed course`() {
+        val dto = AiosJson.decodeFromString<CourseManageResponse>(
+            """
+            {"action":"extend","summary":"已续写 2 章，现在共 4 章",
+             "study":{"paper_id":"pap_1","paper_title":"定制课程 · 学 SQL","goal":"学 SQL","chapter_count":4,
+                      "chapters":[{"chapter_no":3,"title":"聚合","difficulty":3,"objectives":"会用 GROUP BY","assessment_stem":"统计平均分"},
+                                  {"chapter_no":4,"title":"子查询","difficulty":4,"objectives":"会写子查询","assessment_stem":"找高于平均分的行"}]}}
+            """.trimIndent(),
+        )
+
+        assertEquals("已续写 2 章，现在共 4 章", dto.summary)
+        assertEquals("pap_1", dto.study.paper_id)
+        assertEquals(4, dto.study.chapter_count)
+        assertEquals("聚合", dto.study.chapters[0].title)
     }
 
     // ---------- 服务端演进容忍 ----------
