@@ -1625,8 +1625,8 @@ python tools/ops/production_drift_watch.py --execute \
   覆盖七服务：postgres/redis/minio/api/web/livekit/searxng）；API/Web
   镜像锚点为已批准的生产发布镜像（当前 `aios/api:m31-production-v1` =
   `sha256:d0a94c61d45b5728f32298d0f1f1a351c5cbe70d066606257144e01b089e27dc`、
-  `aios/web:m26-production-v1` =
-  `sha256:af9f60cf870453dea0a0c87742a6fe97fa98ed8069f7e30718c5563dfe5ec4e0`；
+  `aios/web:m27-production-v1` =
+  `sha256:7bb674b1d4c80cdc6e1895cd5b150b96bb98fa34f288d5de73286b3148b0d846`；
   以 `production_drift_watch.py` 的 `EXPECTED_ANCHORS` 为准）
   烘烤为常量——绝不取自请求/env/文件，不可经 CLI 注入。
 - **只读采集面**：① `docker compose ps --format json`（七服务存在性 +
