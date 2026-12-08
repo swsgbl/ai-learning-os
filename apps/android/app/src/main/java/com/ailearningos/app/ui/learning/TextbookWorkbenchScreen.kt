@@ -162,6 +162,10 @@ private fun ResultRow(resource: CatalogResourceDto, state: TextbookState, viewMo
     val existing = state.imports?.firstOrNull { it.resourceId == resource.id }
     // 服务端正在把这本书存进库：进度就地显示——用户点的就是这一行，不用去书架上找
     val mirror = existing?.let { state.downloadProgress[it.id] }
+    // 已入库、正在往这台手机上存：同理就地显示（公网上 20 MB 要走一分钟，
+    // 不能停在一句「服务器入库中」——真机对生产实测抓到的）
+    val fetching = existing?.let { state.localProgress[it.id] }
+    val local = existing?.let { state.localFiles[it.id] }
     val busy = state.importingId != null || state.busyJobId != null
     PaperCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
         Text(
@@ -194,19 +198,25 @@ private fun ResultRow(resource: CatalogResourceDto, state: TextbookState, viewMo
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = when (existing?.status) {
-                    null -> if (resource.partsCount > 1) "分 ${resource.partsCount} 片下载" else ""
-                    "ready" -> "已在我的教材"
-                    "queued", "downloading" -> mirror?.let { mirrorProgressText(it) } ?: importStatusLabel(existing.status)
-                    "failed", "incomplete_parts" -> "上次导入没有成功"
-                    else -> ""
-                },
+                text = resultStatusText(
+                    status = existing?.status,
+                    mirror = mirror,
+                    fetching = fetching,
+                    onPhone = local != null,
+                    notImported = if (resource.partsCount > 1) "分 ${resource.partsCount} 片下载" else "",
+                ),
                 style = MaterialTheme.typography.labelSmall,
-                color = AiosColors.muted,
+                color = if (local != null) AiosColors.good else AiosColors.muted,
                 modifier = Modifier.weight(1f),
             )
             when (existing?.status) {
-                "ready" -> Unit // 已在书架，去书架操作
+                "ready" -> if (fetching == null && local == null) {
+                    // 在别的设备上导入过（或上次没取回）：不用翻到书架，这里就能存到本机
+                    OutlinedButton(
+                        onClick = { viewModel.cacheToPhone(existing.id) },
+                        enabled = !busy,
+                    ) { Text("存到本机") }
+                }
                 "queued", "downloading" -> OutlinedButton(onClick = {}, enabled = false) {
                     Text(importStatusLabel(existing.status))
                 }
@@ -225,13 +235,43 @@ private fun ResultRow(resource: CatalogResourceDto, state: TextbookState, viewMo
                 }
             }
         }
-        if (mirror != null) {
+        val bar = resultProgressFraction(mirror, fetching)
+        if (bar != null) {
             LinearProgressIndicator(
-                progress = { mirror.fraction },
+                progress = { bar },
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             )
         }
     }
+}
+
+/**
+ * 搜索结果行上这本书的一句话：没导入过 → 服务器入库中（带进度）→ 正在存到本机 → 已存到本机。
+ * [notImported] 是还没导入时给的一句提示（多片的书说明是分片下载），没有就留空。
+ */
+internal fun resultStatusText(
+    status: String?,
+    mirror: MirrorProgress?,
+    fetching: Pair<Long, Long>?,
+    onPhone: Boolean,
+    notImported: String = "",
+): String = when (status) {
+    null -> notImported
+    "ready" -> when {
+        fetching != null -> localProgressText(fetching.first, fetching.second)
+        onPhone -> "已存到本机" // 大小在书架卡片上写着
+        else -> "已在我的教材"
+    }
+    "queued", "downloading" -> mirror?.let { mirrorProgressText(it) } ?: importStatusLabel(status)
+    "failed", "incomplete_parts" -> "上次导入没有成功"
+    else -> ""
+}
+
+/** 这一行进度条的比例：服务器入库中按入库算，取回本机按取回算，都不在进行就没有条。 */
+internal fun resultProgressFraction(mirror: MirrorProgress?, fetching: Pair<Long, Long>?): Float? = when {
+    mirror != null -> mirror.fraction
+    fetching != null -> fraction(fetching.first, fetching.second)
+    else -> null
 }
 
 @Composable

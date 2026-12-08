@@ -154,6 +154,7 @@ class TextbookViewModel(
             }
         }
         _state.update { it.copy(busyJobId = job.id) }
+        mergeIntoShelf(job)
         val ready = when (job.status) {
             "ready" -> job
             "queued", "downloading" -> awaitMirror(job)
@@ -206,6 +207,7 @@ class TextbookViewModel(
     /** 已就绪但本机还没有（上次没取回就退出了页面）：现在取回。 */
     fun cacheToPhone(jobId: String) = launchAction(busyKey = jobId) {
         val job = textbook.importJob(jobId)
+        mergeIntoShelf(job)
         if (job.status == "ready") {
             cacheLocally(job)
         } else {
@@ -294,6 +296,7 @@ class TextbookViewModel(
             if (fresh != null) {
                 stumbles = 0
                 job = fresh
+                mergeIntoShelf(job)
             }
             _state.update {
                 it.copy(downloadProgress = it.downloadProgress + (job.id to job.mirrorProgress()))
@@ -301,10 +304,25 @@ class TextbookViewModel(
         }
         _state.update { it.copy(downloadProgress = it.downloadProgress - job.id) }
         if (job.status != "ready") {
+            mergeIntoShelf(job)
             reportImportFailure(job)
             return null
         }
+        mergeIntoShelf(job)
         return job
+    }
+
+    /**
+     * 把任务的最新状态并进书架。搜索结果那一行是从书架上找这本书的：
+     * 书在请求里当场就绪时，不等书架刷新就得让它知道「已入库、正在往这台手机上存」——
+     * 否则取回的整段时间里那一行停在「服务器入库中」（公网上 20 MB 要走一分钟）。
+     */
+    private fun mergeIntoShelf(job: ImportJobDto) {
+        _state.update { state ->
+            val shelf = state.imports ?: return@update state
+            val known = shelf.any { it.id == job.id }
+            state.copy(imports = if (known) shelf.map { if (it.id == job.id) job else it } else shelf + job)
+        }
     }
 
     private fun reportImportFailure(job: ImportJobDto) {
