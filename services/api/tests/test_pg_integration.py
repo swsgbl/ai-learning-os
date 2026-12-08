@@ -845,9 +845,14 @@ def test_textbook_mirror_against_real_postgres(monkeypatch) -> None:
 
     SQLite 不查列宽与约束，单元测试的数据库是它、对象存储又是内存替身——
     2026-12-09 这条路在生产上 500 时测试全绿。这里两头都换成生产同款：
-    目录同步记下大小 → 整批预取（含一本失败，如实计数）→ 两个用户导入同一本书
-    只下一次 → 取回的字节与源一致（整份 / Range）→ 坏书回 502、书架上是失败态 →
-    换一个进程接着用：缓存命中，一本都不重下。
+    目录同步记下大小 → 整批预取（含一本失败，如实计数）→ 导入即就绪（缓存已在）
+    → 取回的字节与源一致（整份 / Range）→ 坏书回 502、书架上是失败态 →
+    换一个进程接着用：任务行退回等待态，轮询让它从缓存恢复，一本都不重下。
+
+    只让一个用户导入好书：CI 的迁移检查接着在这个库上 ``downgrade base``，
+    旧 schema 里 ``resources.content_hash`` 是全局唯一——两个用户导入同一本书会留下
+    同哈希的两行，旧唯一索引就建不回去（本文件里的 PG 测试都别留这种数据）。
+    跨用户共享一次下载由 test_textbook_mirror 的 MinIO 后端用例覆盖。
     """
     import hashlib
 
@@ -926,9 +931,6 @@ def test_textbook_mirror_against_real_postgres(monkeypatch) -> None:
             assert first.status_code == 201, first.text
             # size_bytes 来自目录同步写进库的大小——元数据与内容对得上
             assert (first.json()["status"], first.json()["size_bytes"]) == ("ready", len(pdf))
-            bob = login(client, f"pg_mirror_bob_{tag}")
-            second = import_book(client, bob, good).json()
-            assert (second["status"], second["sha256"]) == ("ready", hashlib.sha256(pdf).hexdigest())
             assert sorted(fetched) == ["a/甲书.pdf.1", "a/甲书.pdf.2", "b/坏书.pdf"]  # 每片只下一次
 
             url = f"/api/v1/library/imports/{first.json()['id']}/file"
@@ -937,15 +939,34 @@ def test_textbook_mirror_against_real_postgres(monkeypatch) -> None:
             partial = client.get(url, headers={**admin, "Range": "bytes=100-355"})
             assert (partial.status_code, partial.content) == (206, pdf[100:356])
 
+            bob = login(client, f"pg_mirror_bob_{tag}")
             assert import_book(client, bob, bad).status_code == 502  # 失败不是永远失败：用户再点会重下一次
-            shelf = client.get("/api/v1/library/imports", headers=bob).json()
-            assert sorted(job["status"] for job in shelf) == ["failed", "ready"]
+            assert client.get("/api/v1/library/imports", headers=bob).json()[0]["status"] == "failed"
             fetched_before_restart = len(fetched)
 
+            async def knock_back_to_waiting() -> None:
+                """模拟「上一个进程带着任务走了」：任务行退回等待态，就绪回写被抹掉。"""
+                from sqlalchemy import text
+
+                async with client.app.state.sessionmaker() as session, session.begin():
+                    await session.execute(
+                        text("DELETE FROM content_blobs WHERE job_id = :job"), {"job": first.json()["id"]}
+                    )
+                    await session.execute(
+                        text(
+                            "UPDATE ingest_jobs SET status='downloading', parts_fetched=1, sha256='', "
+                            "size_bytes=0, assembled_object_key='' WHERE id = :job"
+                        ),
+                        {"job": first.json()["id"]},
+                    )
+
+            knock_back_to_waiting()
+
         with TestClient(build_app()) as client:  # 换一个进程：同一份库、同一个对象存储
-            carol = login(client, f"pg_mirror_carol_{tag}")
-            third = import_book(client, carol, good).json()
-            assert (third["status"], third["sha256"]) == ("ready", hashlib.sha256(pdf).hexdigest())
-            assert len(fetched) == fetched_before_restart  # 缓存还在：一本都没重下
+            admin = login(client, admin_name)
+            job_url = f"/api/v1/library/imports/{first.json()['id']}"
+            resumed = _until(client, job_url, admin, lambda body: body["status"] == "ready")
+            assert (resumed["sha256"], resumed["size_bytes"]) == (hashlib.sha256(pdf).hexdigest(), len(pdf))
+            assert len(fetched) == fetched_before_restart  # 缓存还在：没有重下
     finally:
         get_settings.cache_clear()
