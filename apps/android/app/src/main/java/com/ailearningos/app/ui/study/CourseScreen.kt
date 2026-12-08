@@ -1,5 +1,6 @@
 package com.ailearningos.app.ui.study
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,13 +30,19 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,7 +63,7 @@ import com.ailearningos.app.ui.theme.AiosColors
 /**
  * 课程页（先学习再考试）：一门定制课程一页看完——
  * 课程目标 → AI 讲师（整门课逐章讲，后台继续）→ 章节横滑卡片（学习目标 / 练一练 / 朗读本章 / 语音陪练）→ 模拟考。
- * 读到哪一章记在本机，下次从那一章开始。
+ * 读到哪一章记在本机，下次从那一章开始。右上角「管理课程」随时可以改这门课（见 [CourseEditor]）。
  */
 @Composable
 fun CourseScreen(
@@ -78,6 +85,22 @@ fun CourseScreen(
     val view = state.view
     // 试卷标题带「定制课程 · 」前缀；页面与朗读器用的是去掉前缀的名字
     val courseName = view?.paper_title?.removePrefix(CUSTOM_COURSE_TITLE_PREFIX)?.ifBlank { null } ?: view?.paper_title.orEmpty()
+    var menuOpen by remember(paperId) { mutableStateOf(false) }
+
+    // 课程改过之后，正在讲的还是旧讲稿：停掉，并提示重新点「AI 讲师讲这门课」
+    // （改名之后课程名变了，所以记下这门课用过的每一个名字来认出它的讲稿）
+    var lectureStale by remember(paperId) { mutableStateOf(false) }
+    var courseNames by remember(paperId) { mutableStateOf(setOf<String>()) }
+    SideEffect { if (courseName.isNotBlank()) courseNames = courseNames + courseName }
+    LaunchedEffect(state.notice) {
+        if (state.notice != null && narratorState.hasContent && narratorState.title in courseNames) {
+            narrator.stop()
+            lectureStale = true
+        }
+    }
+    LaunchedEffect(lecture.loading) { if (lecture.loading) lectureStale = false }
+    // 编辑栏开着时按返回键 = 不改了（不离开课程页）
+    BackHandler(enabled = state.edit != null && state.saving == null, onBack = viewModel::cancelEdit)
     val pagerState = rememberPagerState(initialPage = state.chapterIndex.coerceAtLeast(0)) {
         state.chapterCount.coerceAtLeast(1)
     }
@@ -103,7 +126,25 @@ fun CourseScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        AiosTopBar(title = "课程", onBack = onBack)
+        AiosTopBar(
+            title = "课程",
+            onBack = onBack,
+            trailing = if (view != null) {
+                {
+                    ManageCourseEntry(
+                        open = menuOpen,
+                        onOpenChange = { menuOpen = it },
+                        chapterNo = state.chapter?.chapter_no,
+                        onPick = {
+                            menuOpen = false
+                            viewModel.startEdit(it)
+                        },
+                    )
+                }
+            } else {
+                null
+            },
+        )
         when {
             state.loading -> Column(Modifier.fillMaxSize()) {
                 Text(
@@ -189,13 +230,33 @@ fun CourseScreen(
                             }
                         }
                     }
+                    val notice = state.notice?.let { summary ->
+                        if (lectureStale) "$summary 之前的讲稿已停播——点「AI 讲师讲这门课」听新版。" else summary
+                    }
+                    if (notice != null) {
+                        item(key = "notice") {
+                            LectureNotice(notice = notice, onDismiss = viewModel::clearNotice, color = AiosColors.accentStrong)
+                        }
+                    }
                     if (lectureNotice != null) {
                         item(key = "lecture-notice") {
                             LectureNotice(notice = lectureNotice, onDismiss = lectureViewModel::clearNotice)
                         }
                     }
                 }
-                if (view.chapters.isEmpty()) {
+                val edit = state.edit
+                if (edit != null) {
+                    CourseEditor(
+                        edit = edit,
+                        goal = view.goal,
+                        chapter = state.chapter,
+                        chapterCount = view.chapters.size,
+                        saving = state.saving != null,
+                        saveError = state.saveError,
+                        onSubmit = viewModel::submit,
+                        onCancel = viewModel::cancelEdit,
+                    )
+                } else if (view.chapters.isEmpty()) {
                     PaperCard(
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp),
@@ -298,7 +359,7 @@ private fun LecturerButton(
 }
 
 @Composable
-private fun LectureNotice(notice: String, onDismiss: () -> Unit) {
+private fun LectureNotice(notice: String, onDismiss: () -> Unit, color: Color = AiosColors.warn) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -308,7 +369,7 @@ private fun LectureNotice(notice: String, onDismiss: () -> Unit) {
         Text(
             notice,
             style = MaterialTheme.typography.bodySmall,
-            color = AiosColors.warn,
+            color = color,
             modifier = Modifier.weight(1f),
         )
         androidx.compose.material3.TextButton(onClick = onDismiss) {

@@ -62,6 +62,9 @@ interface AiosApi {
     @GET("api/v1/papers/{paperId}/lecture")
     suspend fun paperLecture(@Path("paperId") paperId: String): LectureDto
 
+    @POST("api/v1/papers/{paperId}/manage")
+    suspend fun manageCourse(@Path("paperId") paperId: String, @Body body: CourseManageRequest): CourseManageResponse
+
     @GET("api/v1/exams/history")
     suspend fun examHistory(): ExamHistoryOutDto
 

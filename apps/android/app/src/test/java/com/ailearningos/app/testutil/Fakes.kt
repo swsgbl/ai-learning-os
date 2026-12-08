@@ -11,6 +11,8 @@ import com.ailearningos.app.data.remote.ConceptStateDto
 import com.ailearningos.app.data.remote.GenerationDraftResponse
 import com.ailearningos.app.data.remote.LlmProfile
 import com.ailearningos.app.data.remote.MaterializedPaperResponse
+import com.ailearningos.app.data.remote.CourseManageRequest
+import com.ailearningos.app.data.remote.CourseManageResponse
 import com.ailearningos.app.core.AppErrorKind
 import com.ailearningos.app.data.AuthGateway
 import com.ailearningos.app.data.MyAiKeyInfo
@@ -448,6 +450,16 @@ class FakeExamGateway : ExamGateway {
     override suspend fun paperLecture(paperId: String): LectureDto? {
         paperLectureCalls.add(paperId)
         return paperLectureResult.getOrThrow()
+    }
+
+    /** 课程管理：默认按「改好了」回答（回执 + 一份视图）；要注入故障时改写 [manageResult] */
+    var manageResult: Result<CourseManageResponse>? = null
+    val manageCalls = mutableListOf<Pair<String, CourseManageRequest>>()
+
+    override suspend fun manageCourse(paperId: String, request: CourseManageRequest): CourseManageResponse {
+        manageCalls.add(paperId to request)
+        return manageResult?.getOrThrow()
+            ?: CourseManageResponse(request.action, "已更新", paperStudyResult.getOrThrow() ?: studyViewFixture(paperId))
     }
     override suspend fun exam(examId: String): ExamSession {
         examCalls.add(examId)

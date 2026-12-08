@@ -241,6 +241,33 @@ data class StudyViewDto(
     val chapters: List<StudyChapterDto> = emptyList(),
 )
 
+/** 课程管理（POST /papers/{id}/manage）：生成好的课程随时可以改，不必重新生成一门 */
+@Serializable
+data class CourseManageRequest(
+    /** rename 改名 / edit 手改一章 / deepen 加深 / extend 续章 / optimize 按要求优化 */
+    val action: String,
+    /** rename：新课程名（学习目标） */
+    val goal: String? = null,
+    /** optimize：想怎么改 */
+    val note: String? = null,
+    /** extend：续写几章 */
+    val count: Int? = null,
+    /** edit：改哪一章、改成什么（传了哪项改哪项） */
+    val chapter_no: Int? = null,
+    val title: String? = null,
+    val objectives: String? = null,
+    val assessment_stem: String? = null,
+)
+
+@Serializable
+data class CourseManageResponse(
+    val action: String,
+    /** 服务端给的一句回执，原样显示 */
+    val summary: String,
+    /** 改完之后的学习视图（直接替换页面上的内容） */
+    val study: StudyViewDto,
+)
+
 /** AI 讲师讲稿的一章（每段是一次语音合成单位） */
 @Serializable
 data class LectureSectionDto(

@@ -13,6 +13,7 @@ from app.api.routes.auth import require_user
 from app.api.routes.catalog import router as catalog_router
 from app.api.routes.citation_eval import router as citation_eval_router
 from app.api.routes.concepts import router as concepts_router
+from app.api.routes.course_manage import router as course_manage_router
 from app.api.routes.course_workflow import router as course_workflow_router
 from app.api.routes.courses import router as courses_router
 from app.api.routes.eval import router as eval_router
@@ -329,6 +330,7 @@ def create_app(
     app.include_router(exams_router)
     app.include_router(concepts_router)
     app.include_router(course_workflow_router)
+    app.include_router(course_manage_router)
     app.include_router(variant_generator_router)
     app.include_router(eval_router)
     app.include_router(voice_eval_router)
