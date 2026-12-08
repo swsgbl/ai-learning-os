@@ -94,13 +94,17 @@ RUNNER_PATH = REPO_ROOT / "tools" / "ops" / "rc_smoke_rehearsal.py"
 #: 2026-12 运维显式更新 docker-compose.yml pin（第九次）——livekit 镜像从浮动 tag
 #: latest 改为 digest 引用，七个长驻服务加 json-file 日志轮转（x-logging 锚点）；
 #: api env 键集未动，rc-smoke compose 零增零删契约保持。
+#: 2026-12-09 首次显式更新 smoke_docker.sh pin——新增第 6 节「对象存储契约（真 MinIO，
+#: 只读）」：api 容器内读一个不存在的键必须抛 KeyError、exists 必须为 False。起因是
+#: 生产回归——MinIO 实现抛 ClientError(NoSuchKey) 而调用方只认 KeyError，教材导入
+#: 整条路 500，单元测试只有内存替身所以全绿。探针只读不写对象；前五节逐字未动。
 PRODUCTION_FILE_PINS = {
     "infra/docker-compose.yml":
         "a62e73441f851d91ee4757a3344f33aa8c5ded108735967b97d1d5cec05c30a7",
     "infra/build_release_candidate.sh":
         "3efa02586c8a93a1d4b26f1fc981fd1233a87ae94be797cd3f939e9b464778b2",
     "infra/smoke_docker.sh":
-        "5f346e6b4d32315abfc1e1ef64f2a08331b9d526a2f082640eb42e32f1cec9cf",
+        "34a500242ebe96d1a85f10bfbb85cb860426f72baefaa6757d693971656df0f7",
 }
 
 BASE_SHA = "c9de72214fbe07f41f5d6706e1c72ccb7e60cac3"

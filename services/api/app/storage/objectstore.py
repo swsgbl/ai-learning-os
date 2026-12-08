@@ -1,10 +1,27 @@
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Any, Protocol
+
+#: S3 / MinIO 对「这个键不存在」的错误码（MinIO 与 AWS S3 回 NoSuchKey，
+#: 个别 S3 兼容实现回 404）。只有这些算「没有」；NoSuchBucket、AccessDenied、
+#: SlowDown 等是存储侧故障，原样上抛，绝不冒充未命中。
+_MISSING_KEY_CODES = frozenset({"NoSuchKey", "404"})
+
+
+def _error_code(error: Any) -> str:
+    """botocore ClientError → 错误码（取不到就是空串，按「不是缺键」处理）。"""
+    response = getattr(error, "response", None)
+    error_block = response.get("Error") if isinstance(response, dict) else None
+    code = error_block.get("Code") if isinstance(error_block, dict) else None
+    return code if isinstance(code, str) else ""
 
 
 class ObjectStore(Protocol):
-    """内容寻址对象存储最小接口；S3/MinIO 与内存替身同签名。"""
+    """内容寻址对象存储最小接口；S3/MinIO 与内存替身同签名。
+
+    ``get`` 的契约两种实现必须一致：**键不存在抛 ``KeyError``**（调用方据此把「没有」
+    与「存储故障」分开——取回 410、缓存未命中走下载）；其它异常原样上抛。
+    """
 
     def put(self, key: str, data: bytes, content_type: str | None = None) -> None: ...
 
@@ -74,7 +91,14 @@ class MinioObjectStore:
         )
 
     def get(self, key: str) -> bytes:
-        return self._client.get_object(Bucket=self._bucket, Key=key)["Body"].read()
+        # 键不存在时 S3/MinIO 抛 ClientError(NoSuchKey)——必须翻译成 KeyError，
+        # 否则调用方的「未命中」分支永远走不到（2026-12-09 生产：教材导入 500）
+        try:
+            return self._client.get_object(Bucket=self._bucket, Key=key)["Body"].read()
+        except self._client.exceptions.ClientError as cause:
+            if _error_code(cause) in _MISSING_KEY_CODES:
+                raise KeyError(key) from cause
+            raise
 
     def exists(self, key: str) -> bool:
         try:

@@ -45,7 +45,8 @@ from app.parsing.textbook_mirror import (
     PrefetchRun,
     TextbookMirror,
 )
-from app.storage.objectstore import MemoryObjectStore
+from app.storage.objectstore import MemoryObjectStore, MinioObjectStore, ObjectStore
+from tests._fake_s3 import minio_store
 
 _PDF = b"%PDF-1.7 " + bytes(range(256)) * 40  # 10 KiB 出头，便于切区间
 _PARTS = [_PDF[:3000], _PDF[3000:]]
@@ -369,6 +370,13 @@ def test_prefetch_order_puts_core_subjects_first() -> None:
 # ---------------------------------------------------------------- 下载器（进程级行为）
 
 
+#: 对象存储两种后端各跑一遍：内存替身（没配 S3 的部署）与 MinIO（生产）。
+#: 2026-12-09 的生产回归只在 MinIO 上出现——读不存在的键抛的不是 KeyError，
+#: 接口级测试当时全在内存替身上跑，全绿。
+BOTH_STORES = pytest.mark.parametrize(
+    "store_factory", [MemoryObjectStore, minio_store], ids=["memory", "minio"]
+)
+
 class _FakeJobs:
     """IngestJobRepository 替身：只记录调用，不碰数据库。"""
 
@@ -688,7 +696,10 @@ class _Harness:
         tree: list[tuple[str, str, int]],
         *,
         pdf: bytes = _PDF,
+        store: ObjectStore | None = None,
     ) -> None:
+        #: 对象存储缺省是内存替身；传 MinIO 后端 = 生产同一条路径
+        self.store = store if store is not None else MemoryObjectStore()
         self.db_path = tmp_path / "mirror.db"
         self.url = f"sqlite+aiosqlite:///{self.db_path}"
         import app.api.routes.catalog as catalog_route
@@ -722,7 +733,11 @@ class _Harness:
 
     @contextmanager
     def anon(self):
-        with TestClient(create_app(self.url, textbook_fetcher_factory=self.fetcher)) as client:
+        with TestClient(create_app(
+                self.url,
+                textbook_fetcher_factory=self.fetcher,
+                object_store_factory=lambda: self.store,
+            )) as client:
             yield client
 
     @contextmanager
@@ -732,7 +747,11 @@ class _Harness:
         monkeypatch.setenv("AUTH_SECRET", "mirror-secret-0123456789abcdefghij")
         get_settings.cache_clear()
         try:
-            with TestClient(create_app(self.url, textbook_fetcher_factory=self.fetcher)) as client:
+            with TestClient(create_app(
+                self.url,
+                textbook_fetcher_factory=self.fetcher,
+                object_store_factory=lambda: self.store,
+            )) as client:
                 tokens = {}
                 for name in ("alice", "bob"):
                     registered = client.post(
@@ -774,7 +793,8 @@ def _import(client: TestClient, headers: dict, resource_id: str) -> dict:
     return created.json()
 
 
-def test_shared_cache_downloads_once_for_two_users(monkeypatch, tmp_path) -> None:
+@BOTH_STORES
+def test_shared_cache_downloads_once_for_two_users(store_factory, monkeypatch, tmp_path) -> None:
     """同一本书：alice 触发下载，bob 再导入直接就绪——整站只下了一次。"""
     harness = _Harness(
         tmp_path,
@@ -783,6 +803,7 @@ def test_shared_cache_downloads_once_for_two_users(monkeypatch, tmp_path) -> Non
             ("小学/数学/人教版/一年级数学上册.pdf.1", "b1", 1),
             ("小学/数学/人教版/一年级数学上册.pdf.2", "b2", 1),
         ],
+        store=store_factory(),
     )
     resource_id = harness.seed("数学")
     with harness.authed(monkeypatch) as (client, tokens):
@@ -799,9 +820,10 @@ def test_shared_cache_downloads_once_for_two_users(monkeypatch, tmp_path) -> Non
         assert client.get("/api/v1/library/imports", headers=_bearer(tokens, "bob")).json()[0]["id"] == bob["id"]
 
 
-def test_file_download_full_range_head_and_guards(monkeypatch, tmp_path) -> None:
+@BOTH_STORES
+def test_file_download_full_range_head_and_guards(store_factory, monkeypatch, tmp_path) -> None:
     """取回 PDF：整份 / HEAD / Range 续传 / 416 / 304；他人与未登录拿不到。"""
-    harness = _Harness(tmp_path, monkeypatch, [("a/书.pdf", "b1", 1)])
+    harness = _Harness(tmp_path, monkeypatch, [("a/书.pdf", "b1", 1)], store=store_factory())
     resource_id = harness.seed("书")
     with harness.authed(monkeypatch) as (client, tokens):
         job = _import(client, _bearer(tokens), resource_id)
@@ -843,11 +865,12 @@ def test_file_download_full_range_head_and_guards(monkeypatch, tmp_path) -> None
         assert missing.status_code == 404
 
 
-def test_big_book_returns_progress_then_ready(monkeypatch, tmp_path) -> None:
+@BOTH_STORES
+def test_big_book_returns_progress_then_ready(store_factory, monkeypatch, tmp_path) -> None:
     """大书：请求等不到下载完就带着进度返回，轮询看到进度推进，最后就绪。"""
     import app.api.routes.library as library_route
 
-    harness = _Harness(tmp_path, monkeypatch, [("a/大书.pdf.1", "b1", 1), ("a/大书.pdf.2", "b2", 1)])
+    harness = _Harness(tmp_path, monkeypatch, [("a/大书.pdf.1", "b1", 1), ("a/大书.pdf.2", "b2", 1)], store=store_factory())
     harness.gate = threading.Event()
     monkeypatch.setattr(library_route, "IMPORT_WAIT_SECONDS", 0.3)
     resource_id = harness.seed("大书")
@@ -878,9 +901,10 @@ def test_big_book_returns_progress_then_ready(monkeypatch, tmp_path) -> None:
         assert client.get(f"/api/v1/library/imports/{job['id']}/file", headers=_bearer(tokens)).content == _PDF
 
 
-def test_stuck_job_is_resumed_by_polling(monkeypatch, tmp_path) -> None:
+@BOTH_STORES
+def test_stuck_job_is_resumed_by_polling(store_factory, monkeypatch, tmp_path) -> None:
     """重启后停在 downloading 的任务：轮询（单查或书架列表）即恢复，缓存已在就不重下。"""
-    harness = _Harness(tmp_path, monkeypatch, [("a/书.pdf", "b1", 1)])
+    harness = _Harness(tmp_path, monkeypatch, [("a/书.pdf", "b1", 1)], store=store_factory())
     resource_id = harness.seed("书")
     with harness.authed(monkeypatch) as (client, tokens):
         job = _import(client, _bearer(tokens), resource_id)
@@ -919,7 +943,8 @@ def test_prefetch_requires_admin(monkeypatch, tmp_path) -> None:
         assert client.post("/api/v1/catalog/prefetch-runs/pfr_x/cancel", headers=learner).status_code == 403
 
 
-def test_prefetch_mirrors_the_catalog_in_priority_order(monkeypatch, tmp_path) -> None:
+@BOTH_STORES
+def test_prefetch_mirrors_the_catalog_in_priority_order(store_factory, monkeypatch, tmp_path) -> None:
     harness = _Harness(
         tmp_path,
         monkeypatch,
@@ -929,6 +954,7 @@ def test_prefetch_mirrors_the_catalog_in_priority_order(monkeypatch, tmp_path) -
             ("小学/数学/人教版/一.pdf", "b3", 1),
             ("初中/语文/人教版/三.pdf", "b4", 1),
         ],
+        store=store_factory(),
     )
     with harness.anon() as client:
         assert client.post("/api/v1/catalog/sync-runs", json={}).status_code == 201
@@ -973,12 +999,14 @@ def test_prefetch_mirrors_the_catalog_in_priority_order(monkeypatch, tmp_path) -
         assert client.post("/api/v1/catalog/prefetch-runs/pfr_missing/cancel").status_code == 404
 
 
-def test_prefetch_records_failures_and_continues(monkeypatch, tmp_path) -> None:
+@BOTH_STORES
+def test_prefetch_records_failures_and_continues(store_factory, monkeypatch, tmp_path) -> None:
     """单本失败不中断整批；原因如实记下；线路修好再跑同一批只补缺的那本。"""
     harness = _Harness(
         tmp_path,
         monkeypatch,
         [("a/好书.pdf", "b1", 1), ("b/坏书.pdf", "b2", 1), ("c/好书二.pdf", "b3", 1)],
+        store=store_factory(),
     )
     harness.fail_prefix = "b/"
     with harness.anon() as client:
@@ -1025,12 +1053,14 @@ def test_prefetch_in_progress_is_not_mistaken_for_a_dead_run() -> None:
     asyncio.run(scenario())
 
 
-def test_prefetch_progress_is_visible_while_books_are_downloading(monkeypatch, tmp_path) -> None:
+@BOTH_STORES
+def test_prefetch_progress_is_visible_while_books_are_downloading(store_factory, monkeypatch, tmp_path) -> None:
     """书还在下（慢）的时候轮询：状态保持 running，并带着在下那本书的分片进度。"""
     harness = _Harness(
         tmp_path,
         monkeypatch,
         [("a/甲书.pdf.1", "b1", 1), ("a/甲书.pdf.2", "b2", 1), ("b/乙书.pdf", "b3", 1)],
+        store=store_factory(),
     )
     harness.gate = threading.Event()
     with harness.anon() as client:
@@ -1052,12 +1082,14 @@ def test_prefetch_progress_is_visible_while_books_are_downloading(monkeypatch, t
         assert (done["cached"], done["failed"], done["current"]) == (2, 0, None)
 
 
-def test_a_failed_import_still_shows_the_book_title(monkeypatch, tmp_path) -> None:
+@BOTH_STORES
+def test_a_failed_import_still_shows_the_book_title(store_factory, monkeypatch, tmp_path) -> None:
     """没入库成功的任务没有 resources 记录——书名回目录条目拿，不把内部 id 当书名。"""
     harness = _Harness(
         tmp_path,
         monkeypatch,
         [("a/源仓库里没有的书.pdf", "b1", 1)],
+        store=store_factory(),
     )
     harness.fail_prefix = "a/"
     resource_id = harness.seed("源仓库里没有的书")
@@ -1086,3 +1118,62 @@ def test_import_without_login_is_refused_cleanly(monkeypatch, tmp_path) -> None:
         assert refused.status_code == 422
         assert "登录" in refused.json()["detail"]
         assert harness.fetched == []
+
+
+def _lose_object(store: ObjectStore, key: str) -> None:
+    """存储侧把对象弄丢了（任务行与缓存元数据还在）。"""
+    if isinstance(store, MinioObjectStore):
+        store._client.drop(key)
+    else:
+        store._objects.pop(key)
+
+
+@BOTH_STORES
+def test_object_lost_behind_a_ready_job_is_410_not_500(store_factory, monkeypatch, tmp_path) -> None:
+    """任务就绪、对象却没了：取回如实回 410「内容对象不存在」——不是 500。"""
+    harness = _Harness(tmp_path, monkeypatch, [("a/书.pdf", "b1", 1)], store=store_factory())
+    resource_id = harness.seed("书")
+    with harness.authed(monkeypatch) as (client, tokens):
+        job = _import(client, _bearer(tokens), resource_id)
+        assert job["status"] == "ready"
+        _lose_object(harness.store, cache_keys(resource_id, "sha-sync-1")[0])
+        url = f"/api/v1/library/imports/{job['id']}/file"
+        gone = client.get(url, headers=_bearer(tokens))
+        assert (gone.status_code, "不存在" in gone.json()["detail"]) == (410, True)
+        assert client.head(url, headers=_bearer(tokens)).status_code == 410
+
+
+@BOTH_STORES
+def test_half_written_cache_is_a_miss_and_gets_repaired(store_factory, monkeypatch, tmp_path) -> None:
+    """「元数据在、PDF 没了」按未命中处理：下一个人导入时重下一次并就绪。"""
+    harness = _Harness(tmp_path, monkeypatch, [("a/书.pdf", "b1", 1)], store=store_factory())
+    resource_id = harness.seed("书")
+    with harness.authed(monkeypatch) as (client, tokens):
+        assert _import(client, _bearer(tokens), resource_id)["status"] == "ready"
+        _lose_object(harness.store, cache_keys(resource_id, "sha-sync-1")[0])
+        again = _import(client, _bearer(tokens, "bob"), resource_id)
+        assert again["status"] == "ready"
+        assert len(harness.fetched) == 2  # 缓存不完整：重下了一次
+        url = f"/api/v1/library/imports/{again['id']}/file"
+        assert client.get(url, headers=_bearer(tokens, "bob")).content == _PDF
+
+
+def test_minio_cache_and_run_state_survive_a_restart(monkeypatch, tmp_path) -> None:
+    """换一个进程接着用同一个 MinIO：上次的预取记录读得回来，缓存命中不重下。"""
+    harness = _Harness(tmp_path, monkeypatch, [("a/书.pdf", "b1", 1)], store=minio_store())
+    resource_id = harness.seed("书")
+    with harness.anon() as client:  # 第一个进程：整批预取
+        client.post("/api/v1/catalog/prefetch-runs", json={}).json()
+        done = _poll(client, "/api/v1/catalog/prefetch-runs/latest", None, lambda body: body["status"] == "done")
+        assert (done["cached"], len(harness.fetched)) == (1, 1)
+    with harness.anon() as client:  # 第二个进程：记录还在，重跑一本都不下
+        latest = client.get("/api/v1/catalog/prefetch-runs/latest").json()
+        assert (latest["id"], latest["status"], latest["cached"]) == (done["id"], "done", 1)
+        again = client.post("/api/v1/catalog/prefetch-runs", json={}).json()
+        repeated = _poll(
+            client, f"/api/v1/catalog/prefetch-runs/{again['id']}", None, lambda body: body["status"] == "done"
+        )
+        assert (repeated["cached"], len(harness.fetched)) == (1, 1)
+    with harness.authed(monkeypatch) as (client, tokens):  # 第三个进程：用户导入直接就绪
+        job = _import(client, _bearer(tokens), resource_id)
+        assert (job["status"], len(harness.fetched)) == ("ready", 1)

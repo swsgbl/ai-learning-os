@@ -9,11 +9,15 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.db.orm import QuestionRow
+from app.db.test_gate import pg_test_gate_from_env
 from app.domain.lecture_generator import LectureCache
 from app.main import create_app
 
 SQLITE_URL = "sqlite+aiosqlite:///:memory:"
 SECRET = "x" * 32
+#: 设了 AIOS_PG_TEST_URL（安全门控只放行隔离测试库）就整套改在真实 PostgreSQL 上跑——
+#: SQLite 不查列宽，超长的课程名 / 练习 / 评分要点只有到了生产库才会被拒绝。
+DB_URL = pg_test_gate_from_env().url or SQLITE_URL
 
 
 @pytest.fixture()
@@ -22,7 +26,7 @@ def client(monkeypatch):
     for name in ("LLM_ENDPOINT", "LLM_API_KEY", "LLM_MODEL"):
         monkeypatch.delenv(name, raising=False)
     get_settings.cache_clear()
-    with TestClient(create_app(SQLITE_URL)) as c:
+    with TestClient(create_app(DB_URL)) as c:
         yield c
     get_settings.cache_clear()
 
@@ -374,7 +378,16 @@ def test_a_change_based_on_a_course_someone_else_just_changed_is_refused(client,
     """LLM 改稿的几十秒里这门课又被改了一次：对着旧内容改出来的稿子不落库。"""
     h = _login(client, "manage_quinn")
     paper_id = _course(client, h, "manage_quinn")
-    draft_id = client.get("/api/v1/courses/generation-drafts", headers=h).json()[0]["id"]
+    # 认「最新生成的那份」草稿，不取「列表第 0 个」：管理员看得到所有人的草稿，
+    # 在共享库（AIOS_PG_TEST_URL）上第 0 个可能是别的测试留下的
+    draft_id = max(
+        (
+            draft
+            for draft in client.get("/api/v1/courses/generation-drafts", headers=h).json()
+            if draft["goal"] == "学 SQL"
+        ),
+        key=lambda draft: draft["created_at"],
+    )["id"]
 
     def deepen_while_another_request_races(goal, plan, config):
         from app.db.orm import CourseGenerationDraftRow
@@ -413,3 +426,43 @@ def test_the_change_is_recorded_in_the_generation_note(client):
     note = next(draft for draft in drafts if draft["goal"] == "学会查询")["generation_note"]
     assert "手改第 1 章" in note
     assert note.endswith("改名")
+
+
+def test_the_longest_inputs_the_endpoint_accepts_fit_their_columns(client, monkeypatch):
+    """接口允许的最长输入都落得了库：课程名 512、手改目标 / 练习各 600、
+    改稿解析器的上限（标题 120、目标 300、练习 600、评分要点 4 × 120）、改动痕迹 512。
+
+    PostgreSQL 按列宽拒绝超长值，SQLite 不会——这条在 AIOS_PG_TEST_URL 指向真库时才算验到。
+    """
+    h = _login(client, "manage_long")
+    paper_id = _course(client, h, "manage_long")
+    goal, stem = "学" * 512, "练" * 600
+    _manage(client, h, paper_id, action="rename", goal=goal)
+    _manage(
+        client, h, paper_id, action="edit", chapter_no=1, title="题" * 120, objectives="目" * 600, assessment_stem=stem
+    )
+    monkeypatch.setattr(
+        "app.api.routes.course_manage.deepen_with_llm",
+        lambda goal, plan, config: [
+            {
+                "chapter_no": chapter["chapter_no"],
+                "title": "标" * 120,
+                "objectives": "目" * 300,
+                "assessment": "练" * 600,
+                "rubric": ["点" * 120] * 4,
+            }
+            for chapter in plan["outline"]
+        ],
+    )
+    _manage(client, h, paper_id, action="deepen")
+
+    questions = _questions(client, paper_id)
+    assert [len(row[2]) for row in questions] == [600, 600]
+    assert [len(row[5]["rubric_points"]) for row in questions] == [4, 4]
+    assert all(len(row[5]["rubric_points"][0]) == 120 for row in questions)
+    paper = _paper_row(client, h, paper_id)
+    assert paper["subtitle"] == f"目标：{goal}"[:200]
+    assert len(paper["title"]) <= 256
+    drafts = client.get("/api/v1/courses/generation-drafts", headers=h).json()
+    note = next(draft for draft in drafts if draft["goal"] == goal)["generation_note"]
+    assert note.endswith("加深一级") and len(note) <= 512

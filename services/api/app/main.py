@@ -80,7 +80,7 @@ from app.repositories.voice_sessions import VoiceSessionRepository
 from app.repositories.voice_trace import VoiceTraceRepository
 from app.repositories.voice_transcripts import VoiceTranscriptRepository
 from app.search.providers import build_search_registry
-from app.storage.objectstore import make_object_store
+from app.storage.objectstore import ObjectStore, make_object_store
 
 
 def create_app(
@@ -89,6 +89,7 @@ def create_app(
     voice_subscriber_factory: ControlledVoiceSubscriberFactory | None = None,
     voice_pipeline_factory: Callable[[VoiceRuntimeManager], object] | None = None,
     textbook_fetcher_factory: Callable[[], PartFetcher] | None = None,
+    object_store_factory: Callable[[], ObjectStore] | None = None,
 ) -> FastAPI:
     # M14-262：受控订阅者工厂显式可选注入——非 None 必须是
     # ControlledVoiceSubscriberFactory 实例，在返回 app 之前确定性
@@ -103,6 +104,9 @@ def create_app(
     # 缺省零变化、注册 ≠ 启动）。
     if voice_pipeline_factory is not None and not callable(voice_pipeline_factory):
         raise ValueError("voice_pipeline_factory 必须为 callable 或 None")
+    # 对象存储工厂显式可选注入（测试换上 MinIO 后端的替身——缺省按设置装配）
+    if object_store_factory is not None and not callable(object_store_factory):
+        raise ValueError("object_store_factory 必须为 callable 或 None")
     settings = get_settings()
     # M14-246 结构化 JSON 日志：bootstrap 路径幂等安装；LOG_LEVEL 未配置
     # = 不改变既有 logger 级别语义（零漂移）
@@ -174,7 +178,11 @@ def create_app(
             resources = ResourceRepository(sessionmaker)
             users = UserRepository(sessionmaker)
             audit = AuditRepository(sessionmaker)
-            objects = make_object_store(settings)
+            objects = (
+                object_store_factory()
+                if object_store_factory is not None
+                else make_object_store(settings)
+            )
             parsers = make_default_registry()
             chunks = ChunkRepository(sessionmaker)
             # M5-01 搜索注册表：本地语料恒可用；cloud-web 未配置即 unavailable（记弃用原因）
