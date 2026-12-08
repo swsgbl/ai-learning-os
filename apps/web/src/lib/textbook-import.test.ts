@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   IMPORT_STATUS_LABELS,
+  catalogEdition,
   importFailed,
   importFailureText,
   importInProgress,
@@ -13,6 +14,24 @@ import {
   importedResourceIds,
   pdfFilename,
 } from "./textbook-import";
+
+describe("catalogEdition", () => {
+  it("同名教材靠来源路径里的「版本-出版社」区分", () => {
+    expect(catalogEdition("初中/生物学/人教版-人民教育出版社/八年级/义务教育教科书·生物学八年级上册.pdf")).toBe(
+      "人教版-人民教育出版社",
+    );
+    expect(
+      catalogEdition("初中/生物学/北师大版-北京师范大学出版社/八年级/书.pdf_merge_folder/书.pdf.1"),
+    ).toBe("北师大版-北京师范大学出版社"); // 分片书多一层目录，取的仍是第三段
+    expect(catalogEdition("小学/数学/苏教版/一年级/书.pdf")).toBe("苏教版"); // 有的只有版本、没有出版社
+  });
+
+  it("第三段不是出版社（中考真题集）或路径太短时不猜", () => {
+    expect(catalogEdition("初中数学/中考真题/2018南京市中考数学试题及解析/卷子.pdf")).toBeNull();
+    expect(catalogEdition("书.pdf")).toBeNull();
+    expect(catalogEdition("")).toBeNull();
+  });
+});
 
 describe("importedResourceIds / importReceipt", () => {
   it("书架上没失败的书才算已导入——失败的还能重新导入", () => {

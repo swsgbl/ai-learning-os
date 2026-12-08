@@ -251,6 +251,22 @@ class TextbookViewModelTest {
     }
 
     @Test
+    fun `same-named textbooks are told apart by the edition in their source path`() {
+        // 目录形如 学段/学科/人教版-人民教育出版社/年级/书名：同名的书有七八个版本，
+        // 书名和学段学科年级全都一样——只有这一段能告诉用户是哪一版
+        assertEquals("人教版-人民教育出版社", catalogEdition("初中/生物学/人教版-人民教育出版社/八年级/书.pdf"))
+        assertEquals(
+            "北师大版-北京师范大学出版社",
+            catalogEdition("初中/生物学/北师大版-北京师范大学出版社/八年级/书.pdf_merge_folder/书.pdf.1"), // 分片书多一层目录
+        )
+        assertEquals("苏教版", catalogEdition("小学/数学/苏教版/一年级/书.pdf")) // 有的只有版本、没有出版社
+        // 第三段不是出版社（中考真题集）或路径太短：不猜
+        assertNull(catalogEdition("初中数学/中考真题/2018南京市中考数学试题及解析/卷子.pdf"))
+        assertNull(catalogEdition("书.pdf"))
+        assertNull(catalogEdition(""))
+    }
+
+    @Test
     fun `status labels and progress text are written for the reader`() {
         assertEquals("服务器入库中", importStatusLabel("downloading"))
         assertEquals("源文件缺片", importStatusLabel("incomplete_parts"))
