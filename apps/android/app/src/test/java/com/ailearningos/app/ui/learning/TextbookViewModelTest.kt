@@ -251,6 +251,142 @@ class TextbookViewModelTest {
     }
 
     @Test
+    fun `a book the server has right away shows on its result row as being saved to the phone`() {
+        // 真机对生产实测：20 MB 的书服务端 8 秒入库，手机从公网取回要走一分钟——
+        // 这段时间用户点的那一行不能停在「服务器入库中」，要显示「正在存到本机 x%」
+        val gate = CompletableDeferred<Unit>()
+        val gateway = FakeTextbookGateway().apply {
+            createResult = ready()
+            fetchGate = gate
+        }
+        runVm(gateway) { vm ->
+            vm.importResource("rr_1")
+            runCurrent()
+
+            val mid = vm.state.value
+            val row = mid.imports?.single()
+            assertEquals("ij_1", row?.id) // 书架上已经是这本书，状态是最新的
+            assertEquals("ready", row?.status)
+            assertEquals(1024L to 2048L, mid.localProgress["ij_1"])
+            assertEquals(
+                "正在存到本机 50%",
+                resultStatusText(row?.status, mid.downloadProgress["ij_1"], mid.localProgress["ij_1"], onPhone = false),
+            )
+            assertEquals(0.5f, resultProgressFraction(null, mid.localProgress["ij_1"])!!, 0.001f)
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            val end = vm.state.value
+            assertTrue(end.localProgress.isEmpty())
+            assertNotNull(end.localFiles["ij_1"])
+            assertEquals(
+                "已存到本机",
+                resultStatusText("ready", null, null, onPhone = true),
+            )
+            assertNull(resultProgressFraction(null, null)) // 走完了就没有进度条
+        }
+    }
+
+    @Test
+    fun `a big book moves from server progress to save-to-phone progress on the same row`() {
+        val gate = CompletableDeferred<Unit>()
+        val gateway = FakeTextbookGateway().apply {
+            createResult = job("ij_1", "downloading")
+            replies += Result.success(
+                job("ij_1", "downloading", fetched = 1).copy(bytesFetched = 3_000_000, bytesTotal = 9_000_000)
+            )
+            replies += Result.success(ready())
+            fetchGate = gate
+        }
+        runVm(gateway) { vm ->
+            vm.importResource("rr_1")
+            advanceUntilIdle()
+
+            val mid = vm.state.value
+            assertEquals("ready", mid.imports?.single()?.status) // 轮询到就绪：书架跟着变，不等最后那次刷新
+            assertEquals(
+                "正在存到本机 50%",
+                resultStatusText("ready", mid.downloadProgress["ij_1"], mid.localProgress["ij_1"], onPhone = false),
+            )
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertNotNull(vm.state.value.localFiles["ij_1"])
+        }
+    }
+
+    @Test
+    fun `a book imported on another device can be saved from its result row`() {
+        // 在 Web 上导入过、这台手机上还没有：搜索到它时那一行就能「存到本机」，不用翻到书架
+        val gate = CompletableDeferred<Unit>()
+        val gateway = FakeTextbookGateway().apply {
+            current = ready()
+            fetchGate = gate
+            seedShelf(ready())
+        }
+        runVm(gateway) { vm ->
+            assertEquals("已在我的教材", resultStatusText("ready", null, null, onPhone = false))
+
+            vm.cacheToPhone("ij_1")
+            runCurrent()
+
+            val mid = vm.state.value
+            assertEquals("ready", mid.imports?.single()?.status)
+            assertEquals(
+                "正在存到本机 50%",
+                resultStatusText(mid.imports?.single()?.status, null, mid.localProgress["ij_1"], onPhone = false),
+            )
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertNotNull(vm.state.value.localFiles["ij_1"])
+            assertNull(vm.state.value.error)
+        }
+    }
+
+    @Test
+    fun `a failed download shows on its result row as not imported`() {
+        val gateway = FakeTextbookGateway().apply {
+            createResult = job("ij_1", "downloading")
+            replies += Result.success(job("ij_1", "failed").copy(error = "上游 503"))
+        }
+        runVm(gateway) { vm ->
+            vm.importResource("rr_1")
+            advanceUntilIdle()
+
+            val row = vm.state.value.imports?.single()
+            assertEquals("failed", row?.status)
+            assertEquals("上次导入没有成功", resultStatusText(row?.status, null, null, onPhone = false))
+        }
+    }
+
+    @Test
+    fun `the result row says what is happening at each step`() {
+        assertEquals("", resultStatusText(null, null, null, onPhone = false))
+        assertEquals("分 12 片下载", resultStatusText(null, null, null, onPhone = false, notImported = "分 12 片下载"))
+        // 书在等服务器、还没有进度可显示：只说状态，沿用状态的说法（不是「分 N 片下载」那句提示）
+        assertEquals("排队中", resultStatusText("queued", null, null, onPhone = false, notImported = "分 3 片下载"))
+        assertEquals("服务器入库中", resultStatusText("downloading", null, null, onPhone = false, notImported = "分 3 片下载"))
+        assertEquals(
+            "服务器入库中 1.5 / 4.5 MB（0/1 片）",
+            resultStatusText(
+                "downloading",
+                MirrorProgress(0, 1, bytesFetched = 1_048_576L * 3 / 2, bytesTotal = 4_718_592L),
+                null,
+                onPhone = false,
+            ),
+        )
+        assertEquals("已在我的教材", resultStatusText("ready", null, null, onPhone = false))
+        assertEquals("正在存到本机…", resultStatusText("ready", null, 10L to 0L, onPhone = false))
+        assertEquals("", resultStatusText("weird", null, null, onPhone = false))
+
+        assertNull(resultProgressFraction(null, null))
+        assertEquals(1f / 3, resultProgressFraction(MirrorProgress(1, 3), null)!!, 0.001f)
+        assertEquals(0.25f, resultProgressFraction(null, 25L to 100L)!!, 0.001f)
+    }
+
+    @Test
     fun `same-named textbooks are told apart by the edition in their source path`() {
         // 目录形如 学段/学科/人教版-人民教育出版社/年级/书名：同名的书有七八个版本，
         // 书名和学段学科年级全都一样——只有这一段能告诉用户是哪一版
@@ -305,6 +441,9 @@ private class FakeTextbookGateway : TextbookGateway {
     /** 发起导入的请求卡在这上面（模拟服务端在请求里等下载）；期间书架上已有这些任务 */
     var createGate: CompletableDeferred<Unit>? = null
     val shelfOnCreate = mutableListOf<ImportJobDto>()
+
+    /** 取回本机走到一半卡在这上面（模拟公网上慢慢下） */
+    var fetchGate: CompletableDeferred<Unit>? = null
     private val local = mutableMapOf<String, LocalTextbook>()
 
     /** 服务端书架：导入后这本书就在列表里，状态跟着轮询结果走 */
@@ -312,6 +451,11 @@ private class FakeTextbookGateway : TextbookGateway {
 
     fun seedLocal(file: LocalTextbook) {
         local[file.jobId] = file
+    }
+
+    /** 在别的设备（Web）上导入过：书架上已经有这本书 */
+    fun seedShelf(job: ImportJobDto) {
+        upsert(job)
     }
 
     private fun upsert(job: ImportJobDto) {
@@ -351,6 +495,7 @@ private class FakeTextbookGateway : TextbookGateway {
         fetchError?.let { throw it }
         fetched += jobId
         onProgress(sizeBytes / 2, sizeBytes)
+        fetchGate?.await()
         onProgress(sizeBytes, sizeBytes)
         return LocalTextbook(jobId, sha256, sizeBytes, title, File("build/$jobId.pdf")).also { local[jobId] = it }
     }
