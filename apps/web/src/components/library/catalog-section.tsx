@@ -127,13 +127,19 @@ export function CatalogSection({
               return (
                 <li
                   key={resource.id}
-                  className="flex items-center justify-between gap-3 rounded border px-3 py-2"
+                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded border px-3 py-2"
                 >
-                  <div className="min-w-0 flex-1">
+                  {/*
+                    手机宽度的浏览器上（生产实测，390 px）：右边的标签 + 按钮 + 来源放不下时整组换到下一行，
+                    书名 / 版本 / 学段占满整行。之前文字区被挤到 64 px，只剩「义务教…」「人教版-人…」，
+                    顾客读不到版本名——而这一行正是用来区分同名教材的。
+                  */}
+                  <div className="min-w-0 grow basis-56">
                     <p className="truncate font-medium">{resource.title}</p>
-                    {/* 同名的教材有七八个版本：版本-出版社单独一行、加粗——用户靠它挑出自己学校用的那本 */}
+                    {/* 同名的教材有七八个版本：版本-出版社单独一行、加粗——用户靠它挑出自己学校用的那本。
+                        这一行不截断，放不下就换行 */}
                     {catalogEdition(resource.source_path) && (
-                      <p className="mt-0.5 truncate text-xs font-medium">
+                      <p className="mt-0.5 text-xs font-medium break-words">
                         {catalogEdition(resource.source_path)}
                       </p>
                     )}
