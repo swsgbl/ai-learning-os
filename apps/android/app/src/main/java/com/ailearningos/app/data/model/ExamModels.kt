@@ -37,7 +37,14 @@ data class PaperSummary(
     /** 给人看的名字：定制课程的试卷标题带「定制课程 · 」前缀，界面上不重复它 */
     val displayName: String
         get() = title.removePrefix(CUSTOM_COURSE_TITLE_PREFIX).ifBlank { title }
+
+    /** 给人看的学科：占位值不算（导入器给所有卷写的 imported、课程卷的「定制课程」都不是学科） */
+    val displaySubject: String?
+        get() = subject.takeIf { it.isNotBlank() && it !in PLACEHOLDER_SUBJECTS }
 }
+
+/** 试卷 subject 字段里的占位值——不是学科，不给人看 */
+val PLACEHOLDER_SUBJECTS: Set<String> = setOf("unknown", "imported", "定制课程")
 
 /** 课程生成（course_workflow.materialize）写入试卷标题的前缀 */
 const val CUSTOM_COURSE_TITLE_PREFIX = "定制课程 · "

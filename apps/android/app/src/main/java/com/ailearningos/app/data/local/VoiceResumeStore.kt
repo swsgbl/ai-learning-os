@@ -14,7 +14,9 @@ private val Context.voiceResumeStore by preferencesDataStore(name = "aios_voice_
 /**
  * 语音陪练断线/进程重启恢复槽（M12-03）。
  *
- * 本地只允许保存 session_id / exam_id 两个值，且只作为「恢复提示」：
+ * 本地只允许保存 session_id / exam_id / paper_id 三个标识符，且只作为「恢复提示」：
+ * paper_id 用来认出「这份试卷上次的会话」——点的是 B 卷的语音陪练时，不能把 A 卷
+ * 没听完的会话端上来（真机实测：点 pandas 却讲着另一份卷的题）。
  * 恢复时必须 GET /voice/sessions/{id}/resume 对齐状态、当前题、已提交答案、
  * 题数——状态与答案一律以服务端为唯一真相源，绝不在本地缓存或当真相使用。
  * 语音音频、transcript、判分结果绝不落本地。
@@ -23,6 +25,8 @@ private val Context.voiceResumeStore by preferencesDataStore(name = "aios_voice_
 data class VoiceResumeSlot(
     val sessionId: String,
     val examId: String,
+    /** 这份会话属于哪份试卷；旧版本存的槽没有它（null） */
+    val paperId: String? = null,
 )
 
 interface VoiceResumeStore {
@@ -47,13 +51,15 @@ class DataStoreVoiceResumeStore(
         val prefs = dataStore.data.first()
         val sessionId = prefs[SESSION_ID_KEY] ?: return@withContext null
         val examId = prefs[EXAM_ID_KEY] ?: return@withContext null
-        VoiceResumeSlot(sessionId = sessionId, examId = examId)
+        VoiceResumeSlot(sessionId = sessionId, examId = examId, paperId = prefs[PAPER_ID_KEY])
     }
 
     override suspend fun save(slot: VoiceResumeSlot): Unit = withContext(ioDispatcher) {
         dataStore.edit { prefs ->
             prefs[SESSION_ID_KEY] = slot.sessionId
             prefs[EXAM_ID_KEY] = slot.examId
+            val paperId = slot.paperId
+            if (paperId == null) prefs.remove(PAPER_ID_KEY) else prefs[PAPER_ID_KEY] = paperId
         }
     }
 
@@ -61,11 +67,13 @@ class DataStoreVoiceResumeStore(
         dataStore.edit { prefs ->
             prefs.remove(SESSION_ID_KEY)
             prefs.remove(EXAM_ID_KEY)
+            prefs.remove(PAPER_ID_KEY)
         }
     }
 
     private companion object {
         val SESSION_ID_KEY = stringPreferencesKey("voice_resume_session_id_v1")
         val EXAM_ID_KEY = stringPreferencesKey("voice_resume_exam_id_v1")
+        val PAPER_ID_KEY = stringPreferencesKey("voice_resume_paper_id_v1")
     }
 }

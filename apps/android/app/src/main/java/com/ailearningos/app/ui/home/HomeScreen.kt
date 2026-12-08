@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +47,7 @@ import com.ailearningos.app.ui.components.LocalNarrator
 import com.ailearningos.app.ui.components.PaperCard
 import com.ailearningos.app.ui.components.PillChip
 import com.ailearningos.app.ui.components.SearchBarField
+import com.ailearningos.app.ui.components.SegmentedMenu
 import com.ailearningos.app.ui.components.SectionHeader
 import com.ailearningos.app.ui.icons.AiosIcons
 import com.ailearningos.app.ui.narration.LectureUiState
@@ -61,11 +63,19 @@ import com.ailearningos.app.ui.voice.SpeechInputViewModel
 import com.ailearningos.app.ui.voice.rememberSpeechInput
 import java.util.Calendar
 
+/** 学习页的二级菜单：我的课程 / 全部试卷 */
+enum class LearnSection(val label: String) {
+    Courses("我的课程"),
+    Papers("全部试卷"),
+}
+
 /**
  * 首页 = 学习。打开 App 第一眼就是自己的课程：
- * 品牌与问候 → 搜索框（右侧麦克风可语音搜索）→ 登录/连接引导 → 上次没听完的语音陪练 →
- * **我的课程**（上次在学的排第一）→ 公共试卷（默认收起）。
- * 每张课程卡右侧的耳机图标直接让 AI 讲师讲这门课。
+ * 品牌与问候 → 搜索框（右侧麦克风可语音搜索）→ **二级菜单（我的课程 | 全部试卷）** →
+ * 登录/连接引导 → 上次没听完的语音陪练 →
+ * **我的课程**（上次在学的排第一；每张课程卡右侧的耳机图标直接让 AI 讲师讲这门课）。
+ * 「全部试卷」是子菜单而不是首页上再堆一串入口：自己的每一份试卷（课程、导入卷、冲刺卷）
+ * 和公共试卷都在那里，每一卷都能学习、开考、语音陪练、回看报告。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -79,7 +89,9 @@ fun HomeScreen(
     onOpenCreateCourse: () -> Unit,
     onOpenSearch: (String?) -> Unit,
     onOpenCourse: (String) -> Unit,
-    onOpenExamCenter: () -> Unit,
+    onStartExam: (String) -> Unit,
+    onStartVoice: (String) -> Unit,
+    onOpenReview: (String) -> Unit,
     onResumeVoice: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenProfile: () -> Unit = onOpenSettings,
@@ -91,7 +103,7 @@ fun HomeScreen(
     val mic = rememberSpeechInput(speechViewModel)
     val narrationStart = rememberNarrationStart()
     var refreshing by remember { mutableStateOf(false) }
-    var publicExpanded by remember { mutableStateOf(false) }
+    var section by rememberSaveable { mutableStateOf(LearnSection.Courses) }
     val listening = speech.status == SpeechInputStatus.Recording
 
     LaunchedEffect(Unit) {
@@ -101,6 +113,10 @@ fun HomeScreen(
         speechViewModel.results.collect { heard -> onOpenSearch(heard) }
     }
     LaunchedEffect(state.papers) { refreshing = false }
+    // 切到「全部试卷」时拉一次最新的试卷与考试记录（刷新途中列表留在屏幕上，不闪加载态）
+    LaunchedEffect(section) {
+        if (section == LearnSection.Papers) learnViewModel.refresh()
+    }
     // 离开首页时还在录音就收掉（不识别、不填）
     DisposableEffect(Unit) {
         onDispose { speechViewModel.cancel() }
@@ -141,6 +157,14 @@ fun HomeScreen(
                     lectureNotice(lecture)?.let { NoticeLine(it, lectureViewModel::clearNotice) }
                 }
             }
+            item(key = "submenu") {
+                SegmentedMenu(
+                    options = LearnSection.entries,
+                    selected = section,
+                    onSelect = { section = it },
+                    label = { it.label },
+                )
+            }
             when (val current = sessionState) {
                 is SessionState.Anonymous -> item(key = "signin") {
                     SignInCard(onOpenLogin = onOpenLogin)
@@ -161,7 +185,9 @@ fun HomeScreen(
                     }
                 }
             }
-            state.voiceResume?.let { slot ->
+            // 没登录时续不了（接口要登录）：不摆一张点了只会报「登录已失效」的卡
+            val signedIn = sessionState !is SessionState.Anonymous
+            state.voiceResume?.takeIf { signedIn }?.let { slot ->
                 item(key = "voice-resume") {
                     PaperCard(onClick = { onResumeVoice(slot.sessionId) }) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -175,85 +201,80 @@ fun HomeScreen(
                     }
                 }
             }
-            item(key = "courses-header") {
-                val count = state.courses.size
-                SectionHeader(
-                    title = if (count == 0) "我的课程" else "我的课程（$count）",
-                    caption = if (count == 0) "定制的课程会出现在这里" else null,
-                    action = {
-                        NewCourseButton(onClick = onOpenCreateCourse)
-                    },
-                )
-            }
-            val anonymous = sessionState is SessionState.Anonymous
-            val papers = state.papers
-            when {
-                // 没登录时课程接口本来就拒绝：不把「没登录」画成加载失败，登录卡片已经在上面
-                anonymous && papers !is ContentState.Success -> Unit
-
-                papers is ContentState.Loading -> item(key = "loading") { CourseSkeleton() }
-                papers is ContentState.Error -> item(key = "error") {
-                    PaperCard {
-                        Text("课程没加载出来", style = MaterialTheme.typography.titleSmall)
-                        Text(papers.message, style = MaterialTheme.typography.bodyMedium, color = AiosColors.muted)
-                        Button(onClick = learnViewModel::refresh) { Text("重试") }
-                    }
-                }
-
-                else -> {
-                    val courses = state.orderedCourses
-                    if (courses.isEmpty()) {
-                        item(key = "empty") { EmptyCoursesCard(onOpenCreateCourse = onOpenCreateCourse) }
-                    } else {
-                        items(courses, key = { "course-${it.id}" }) { paper ->
-                            val narrating = narratorState.hasContent &&
-                                narratorState.status != NarratorStatus.Ended &&
-                                narratorState.title == paper.displayName
-                            CourseCard(
-                                paper = paper,
-                                lastScore = state.latestScore(paper.id),
-                                badge = if (state.lastCourseId == paper.id && courses.size > 1) {
-                                    // 还在第 1 章的课没什么可「继续」的——刚创建的课尤其如此
-                                    if (state.lastCourseChapter > 0) "继续学习" else "开始学习"
-                                } else {
-                                    null
-                                },
-                                narrating = narrating,
-                                lectureBusy = lecture.loading,
-                                onClick = {
-                                    learnViewModel.markOpened(paper.id)
-                                    onOpenCourse(paper.id)
-                                },
-                                onListen = {
-                                    if (narrating) {
-                                        if (narratorState.status == NarratorStatus.Playing) narrator.pause() else narrator.resume()
-                                    } else {
-                                        narrationStart { lectureViewModel.start(paper.id) }
-                                    }
-                                },
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                    }
-                }
-            }
-            val publicPapers = state.publicPapers
-            if (publicPapers.isNotEmpty()) {
-                item(key = "public-header") {
+            if (section == LearnSection.Courses) {
+                item(key = "courses-header") {
+                    val count = state.courses.size
                     SectionHeader(
-                        title = "公共试卷（${publicPapers.size}）",
+                        title = if (count == 0) "我的课程" else "我的课程（$count）",
+                        caption = if (count == 0) "定制的课程会出现在这里" else null,
                         action = {
-                            TextButton(onClick = { publicExpanded = !publicExpanded }) {
-                                Text(if (publicExpanded) "收起" else "展开", color = AiosColors.accentStrong)
-                            }
+                            NewCourseButton(onClick = onOpenCreateCourse)
                         },
                     )
                 }
-                if (publicExpanded) {
-                    items(publicPapers, key = { "public-${it.id}" }) { paper ->
-                        PublicPaperRow(paper = paper, onClick = onOpenExamCenter, modifier = Modifier.animateItem())
+                val anonymous = sessionState is SessionState.Anonymous
+                val papers = state.papers
+                when {
+                    // 没登录时课程接口本来就拒绝：不把「没登录」画成加载失败，登录卡片已经在上面
+                    anonymous && papers !is ContentState.Success -> Unit
+
+                    papers is ContentState.Loading -> item(key = "loading") { CourseSkeleton() }
+                    papers is ContentState.Error -> item(key = "error") {
+                        PaperCard {
+                            Text("课程没加载出来", style = MaterialTheme.typography.titleSmall)
+                            Text(papers.message, style = MaterialTheme.typography.bodyMedium, color = AiosColors.muted)
+                            Button(onClick = learnViewModel::refresh) { Text("重试") }
+                        }
+                    }
+
+                    else -> {
+                        val courses = state.orderedCourses
+                        if (courses.isEmpty()) {
+                            item(key = "empty") { EmptyCoursesCard(onOpenCreateCourse = onOpenCreateCourse) }
+                        } else {
+                            items(courses, key = { "course-${it.id}" }) { paper ->
+                                val narrating = narratorState.hasContent &&
+                                    narratorState.status != NarratorStatus.Ended &&
+                                    narratorState.title == paper.displayName
+                                CourseCard(
+                                    paper = paper,
+                                    lastScore = state.latestScore(paper.id),
+                                    badge = if (state.lastCourseId == paper.id && courses.size > 1) {
+                                        // 还在第 1 章的课没什么可「继续」的——刚创建的课尤其如此
+                                        if (state.lastCourseChapter > 0) "继续学习" else "开始学习"
+                                    } else {
+                                        null
+                                    },
+                                    narrating = narrating,
+                                    lectureBusy = lecture.loading,
+                                    onClick = {
+                                        learnViewModel.markOpened(paper.id)
+                                        onOpenCourse(paper.id)
+                                    },
+                                    onListen = {
+                                        if (narrating) {
+                                            if (narratorState.status == NarratorStatus.Playing) narrator.pause() else narrator.resume()
+                                        } else {
+                                            narrationStart { lectureViewModel.start(paper.id) }
+                                        }
+                                    },
+                                    modifier = Modifier.animateItem(),
+                                )
+                            }
+                        }
                     }
                 }
+            } else {
+                paperLibrary(
+                    state = state,
+                    anonymous = sessionState is SessionState.Anonymous,
+                    onOpenLogin = onOpenLogin,
+                    onRefresh = learnViewModel::refresh,
+                    onOpenCourse = onOpenCourse,
+                    onStartExam = onStartExam,
+                    onStartVoice = onStartVoice,
+                    onOpenReview = onOpenReview,
+                )
             }
         }
     }
@@ -412,28 +433,6 @@ private fun CourseCard(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun PublicPaperRow(paper: PaperSummary, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    PaperCard(
-        modifier = modifier,
-        onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(paper.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    listOf(paper.subject, difficultyLabel(paper.difficulty)).filter(String::isNotBlank).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AiosColors.muted,
-                )
-            }
-            Icon(AiosIcons.ChevronRight, contentDescription = "去考场", tint = AiosColors.subtle)
         }
     }
 }

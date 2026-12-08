@@ -97,6 +97,7 @@ import com.ailearningos.app.ui.theme.AiosColors
 import com.ailearningos.app.ui.theme.AiosMotion
 import com.ailearningos.app.ui.theme.paperGrain
 import com.ailearningos.app.ui.voice.SpeechInputViewModel
+import com.ailearningos.app.ui.voice.VoicePickerScreen
 import com.ailearningos.app.ui.voice.VoiceScreen
 import com.ailearningos.app.ui.voice.VoiceViewModel
 import com.ailearningos.app.ui.workbench.WorkbenchScreen
@@ -105,11 +106,12 @@ import com.ailearningos.app.ui.workbench.WorkbenchScreen
  * 应用外壳：三个标签——学习 / 工作台 / 我的。
  *
  * 信息架构按「打开 App 是来学习的」排：
- * - **学习**（首页）：搜索、我的课程排第一、新建课程；
- * - **工作台**：今天学什么、考场与考试记录（考试只是结果的验证）、学习冲刺、教材工作台；
+ * - **学习**（首页）：搜索、二级菜单「我的课程 | 全部试卷」——课程排第一，全部试卷
+ *   （自己的每一份卷 + 公共卷，每一卷都能学习/开考/语音陪练/回看报告）在子菜单里；
+ * - **工作台**：先是一张功能菜单（考场 / 语音陪练 / 学习冲刺 / 教材工作台），再是今天学什么；
  * - **我的**：账号、服务器、更新、隐私与安全。
- * 语音不再单独占一个标签——它是系统的一部分：搜索框和学习目标能语音输入，课程里能语音陪练，
- * 任何内容都能交给 AI 讲师朗读（底部常驻播放条，退到后台继续讲）。
+ * 底栏只留三个标签，其余都是子菜单——**收进子菜单不等于拿掉**：0.6.0 把旧「学习」页的
+ * 试卷清单、语音入口做没了，工作台的入口又被任务清单挤到屏幕外（真机实测反馈「菜单被隐藏」）。
  *
  * 页面切换：标签之间淡入淡出并轻微上移；进入详情从右侧滑入，返回滑出（支持预测性返回）。
  */
@@ -132,6 +134,7 @@ const val TEXTBOOK_ROUTE = "textbook-workbench"
 const val EXAM_CENTER_ROUTE = "exam-center"
 const val SEARCH_ROUTE = "search?query={query}"
 const val COURSE_ROUTE = "course/{paperId}"
+const val VOICE_PICKER_ROUTE = "voice-picker"
 const val VOICE_PAPER_ROUTE = "voice-paper/{paperId}"
 const val VOICE_SESSION_ROUTE = "voice-session/{sessionId}"
 const val NARRATOR_ROUTE = "narrator"
@@ -226,7 +229,15 @@ fun AiosApp(viewModelFactory: ViewModelProvider.Factory, narrator: Narrator) {
                             onOpenCreateCourse = { navController.navigate(CREATE_COURSE_ROUTE) { launchSingleTop = true } },
                             onOpenSearch = { query -> navController.navigate(searchRoute(query)) { launchSingleTop = true } },
                             onOpenCourse = { paperId -> navController.navigate("course/$paperId") { launchSingleTop = true } },
-                            onOpenExamCenter = { navController.navigate(EXAM_CENTER_ROUTE) },
+                            onStartExam = { paperId ->
+                                navController.navigate("exam-paper/$paperId") { launchSingleTop = true }
+                            },
+                            onStartVoice = { paperId ->
+                                navController.navigate("voice-paper/$paperId") { launchSingleTop = true }
+                            },
+                            onOpenReview = { examId ->
+                                navController.navigate("review/$examId") { launchSingleTop = true }
+                            },
                             onResumeVoice = { sessionId ->
                                 navController.navigate("voice-session/$sessionId") { launchSingleTop = true }
                             },
@@ -239,6 +250,7 @@ fun AiosApp(viewModelFactory: ViewModelProvider.Factory, narrator: Narrator) {
                             studyViewModel = viewModel(factory = viewModelFactory),
                             onOpenExamCenter = { navController.navigate(EXAM_CENTER_ROUTE) },
                             onResumeExam = { examId -> navController.navigate("exam/$examId") { launchSingleTop = true } },
+                            onOpenVoicePicker = { navController.navigate(VOICE_PICKER_ROUTE) { launchSingleTop = true } },
                             onOpenLearningSprint = { navController.navigate(LEARNING_SPRINT_ROUTE) { launchSingleTop = true } },
                             onOpenTextbook = { navController.navigate(TEXTBOOK_ROUTE) { launchSingleTop = true } },
                             onOpenLearn = { navController.navigateToTab(AiosTab.Learn) },
@@ -308,6 +320,18 @@ fun AiosApp(viewModelFactory: ViewModelProvider.Factory, narrator: Narrator) {
                             onResumeExam = { examId -> navController.navigate("exam/$examId") { launchSingleTop = true } },
                             onOpenReview = { examId -> navController.navigate("review/$examId") { launchSingleTop = true } },
                             onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(VOICE_PICKER_ROUTE) {
+                        VoicePickerScreen(
+                            viewModel = viewModel(factory = viewModelFactory),
+                            onBack = { navController.popBackStack() },
+                            onStartVoice = { paperId ->
+                                navController.navigate("voice-paper/$paperId") { launchSingleTop = true }
+                            },
+                            onResumeVoice = { sessionId ->
+                                navController.navigate("voice-session/$sessionId") { launchSingleTop = true }
+                            },
                         )
                     }
                     composable(VOICE_PAPER_ROUTE) { entry ->

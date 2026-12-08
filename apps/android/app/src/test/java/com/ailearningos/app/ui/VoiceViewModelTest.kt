@@ -134,7 +134,7 @@ class VoiceViewModelTest {
         assertEquals(1, examGateway.startExamCalls.size)
         assertEquals(listOf("exam-fixture-0001"), gateway.createdSessions)
         assertEquals(
-            VoiceResumeSlot(sessionId = value.sessionId, examId = "exam-fixture-0001"),
+            VoiceResumeSlot(sessionId = value.sessionId, examId = "exam-fixture-0001", paperId = "functions-basics"),
             voiceResumeStore.load(),
         )
     }
@@ -145,7 +145,7 @@ class VoiceViewModelTest {
             sessionId = "vs-old",
             status = "WAITING_ANSWER",
         ) to linkedMapOf()
-        voiceResumeStore.seed(VoiceResumeSlot("vs-old", "exam-fixture-0001"))
+        voiceResumeStore.seed(VoiceResumeSlot("vs-old", "exam-fixture-0001", "functions-basics"))
 
         val model = newViewModel(VoiceEntry.Start("functions-basics"))
 
@@ -154,12 +154,39 @@ class VoiceViewModelTest {
         assertTrue("恢复进入应显示恢复提示", value.restored)
         assertTrue("不应开新考", examGateway.startExamCalls.isEmpty())
         assertTrue("不应建新语音会话", gateway.createdSessions.isEmpty())
-        assertEquals(VoiceResumeSlot("vs-old", "exam-fixture-0001"), voiceResumeStore.load())
+        assertEquals(VoiceResumeSlot("vs-old", "exam-fixture-0001", "functions-basics"), voiceResumeStore.load())
+    }
+
+    @Test
+    fun `voice practice tapped on another paper does not resume the first paper session`() = runVoiceTest {
+        // A 卷（另一份试卷）没听完的会话占着槽位；用户点的是 functions-basics 的「语音陪练」
+        gateway.sessions["vs-other"] = voiceSessionFixture(
+            sessionId = "vs-other",
+            status = "WAITING_ANSWER",
+        ) to linkedMapOf()
+        voiceResumeStore.seed(VoiceResumeSlot("vs-other", "exam-other", "algorithms-basics"))
+
+        val value = live(newViewModel(VoiceEntry.Start("functions-basics")))
+
+        assertEquals("exam-fixture-0001", value.examId)
+        assertTrue("点的是另一份卷：应按点击意图开新考", examGateway.startExamCalls == listOf("functions-basics"))
+        assertEquals("functions-basics", voiceResumeStore.load()?.paperId)
+    }
+
+    @Test
+    fun `a slot saved by an old version without paper id is not resumed`() = runVoiceTest {
+        gateway.sessions["vs-legacy"] = voiceSessionFixture(sessionId = "vs-legacy", status = "WAITING_ANSWER") to linkedMapOf()
+        voiceResumeStore.seed(VoiceResumeSlot("vs-legacy", "exam-old"))
+
+        val value = live(newViewModel(VoiceEntry.Start("functions-basics")))
+
+        assertEquals("exam-fixture-0001", value.examId)
+        assertEquals(1, examGateway.startExamCalls.size)
     }
 
     @Test
     fun `start with missing slot session clears and opens new`() = runVoiceTest {
-        voiceResumeStore.seed(VoiceResumeSlot("vs-gone", "exam-fixture-0001"))
+        voiceResumeStore.seed(VoiceResumeSlot("vs-gone", "exam-fixture-0001", "functions-basics"))
 
         val model = newViewModel(VoiceEntry.Start("functions-basics"))
 
@@ -171,7 +198,7 @@ class VoiceViewModelTest {
     @Test
     fun `start with terminal slot session clears and opens new`() = runVoiceTest {
         gateway.sessions["vs-done"] = voiceSessionFixture(sessionId = "vs-done", status = "REPORT_READY") to linkedMapOf()
-        voiceResumeStore.seed(VoiceResumeSlot("vs-done", "exam-fixture-0001"))
+        voiceResumeStore.seed(VoiceResumeSlot("vs-done", "exam-fixture-0001", "functions-basics"))
 
         val model = newViewModel(VoiceEntry.Start("functions-basics"))
 
@@ -182,7 +209,7 @@ class VoiceViewModelTest {
 
     @Test
     fun `start with resume network failure reports unavailable without new exam`() = runVoiceTest {
-        voiceResumeStore.seed(VoiceResumeSlot("vs-x", "exam-fixture-0001"))
+        voiceResumeStore.seed(VoiceResumeSlot("vs-x", "exam-fixture-0001", "functions-basics"))
         gateway.failNextResume = AppError(AppErrorKind.NETWORK)
 
         val model = newViewModel(VoiceEntry.Start("functions-basics"))
@@ -211,7 +238,7 @@ class VoiceViewModelTest {
     @Test
     fun `resume entry terminal session reports unavailable and clears slot`() = runVoiceTest {
         gateway.sessions["vs-done"] = voiceSessionFixture(sessionId = "vs-done", status = "REPORT_READY") to linkedMapOf()
-        voiceResumeStore.seed(VoiceResumeSlot("vs-done", "exam-fixture-0001"))
+        voiceResumeStore.seed(VoiceResumeSlot("vs-done", "exam-fixture-0001", "functions-basics"))
 
         val model = newViewModel(VoiceEntry.Resume("vs-done"))
 
@@ -528,7 +555,7 @@ class VoiceViewModelTest {
     @Test
     fun `resuming a session whose exam expired says so and refuses answers instead of a dead end`() = runVoiceTest {
         gateway.sessions["vs-old"] = voiceSessionFixture(sessionId = "vs-old", status = "WAITING_ANSWER") to linkedMapOf()
-        voiceResumeStore.seed(VoiceResumeSlot("vs-old", "exam-fixture-0001"))
+        voiceResumeStore.seed(VoiceResumeSlot("vs-old", "exam-fixture-0001", "functions-basics"))
         examGateway.session = examSessionFixture(status = "expired")
 
         val model = newViewModel(VoiceEntry.Start("functions-basics"))
@@ -549,7 +576,7 @@ class VoiceViewModelTest {
     @Test
     fun `resuming into an expired exam does not read the question aloud`() = runVoiceTest {
         gateway.sessions["vs-old"] = voiceSessionFixture(sessionId = "vs-old", status = "READING_QUESTION") to linkedMapOf()
-        voiceResumeStore.seed(VoiceResumeSlot("vs-old", "exam-fixture-0001"))
+        voiceResumeStore.seed(VoiceResumeSlot("vs-old", "exam-fixture-0001", "functions-basics"))
         examGateway.session = examSessionFixture(status = "expired")
 
         newViewModel(VoiceEntry.Start("functions-basics"))
@@ -562,7 +589,7 @@ class VoiceViewModelTest {
     @Test
     fun `submitted exam gets its own wording`() = runVoiceTest {
         gateway.sessions["vs-old"] = voiceSessionFixture(sessionId = "vs-old", status = "WAITING_ANSWER") to linkedMapOf()
-        voiceResumeStore.seed(VoiceResumeSlot("vs-old", "exam-fixture-0001"))
+        voiceResumeStore.seed(VoiceResumeSlot("vs-old", "exam-fixture-0001", "functions-basics"))
         examGateway.session = examSessionFixture(status = "submitted")
 
         val value = live(newViewModel(VoiceEntry.Start("functions-basics")))
@@ -573,7 +600,7 @@ class VoiceViewModelTest {
     @Test
     fun `unknown exam status does not invent a closure and does not block the session`() = runVoiceTest {
         gateway.sessions["vs-old"] = voiceSessionFixture(sessionId = "vs-old", status = "WAITING_ANSWER") to linkedMapOf()
-        voiceResumeStore.seed(VoiceResumeSlot("vs-old", "exam-fixture-0001"))
+        voiceResumeStore.seed(VoiceResumeSlot("vs-old", "exam-fixture-0001", "functions-basics"))
         examGateway.failNextExam = AppError(AppErrorKind.NETWORK)
 
         val value = live(newViewModel(VoiceEntry.Start("functions-basics")))
