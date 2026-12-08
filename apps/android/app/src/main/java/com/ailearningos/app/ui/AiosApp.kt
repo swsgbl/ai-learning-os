@@ -306,7 +306,10 @@ fun AiosApp(viewModelFactory: ViewModelProvider.Factory, narrator: Narrator) {
                         )
                     }
                     composable(TEXTBOOK_ROUTE) {
-                        TextbookWorkbenchScreen(viewModel = viewModel(factory = viewModelFactory))
+                        TextbookWorkbenchScreen(
+                            viewModel = viewModel(factory = viewModelFactory),
+                            onBack = { navController.popBackStack() },
+                        )
                     }
                     composable(LEARNING_SPRINT_ROUTE) {
                         LearningSprintScreen(viewModel = viewModel(factory = viewModelFactory))

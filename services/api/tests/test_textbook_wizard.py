@@ -45,8 +45,20 @@ class _StubGateway:
         return json.dumps({"items": items}, ensure_ascii=False)
 
 
+class _StaticFetcher:
+    """替身下载器（不打真网）：整本书就是一份预置字节。"""
+
+    def fetch(self, *, commit_sha, manifest, dest, on_progress=None, on_bytes=None, should_stop=None) -> int:
+        data = _make_textbook()
+        dest.write(data)
+        if on_progress is not None:
+            on_progress(len(manifest.entries), len(manifest.entries))
+        return len(data)
+
+
 @pytest.fixture()
 def wizard_env(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    """url + 替身下载器工厂：yield (url, fetcher_factory)。"""
     from app.core.config import get_settings
 
     url = f"sqlite+aiosqlite:///{tmp_path / 'wiz.db'}"
@@ -55,14 +67,13 @@ def wizard_env(monkeypatch: pytest.MonkeyPatch, tmp_path):
     import app.domain.item_generator as ig
 
     monkeypatch.setattr(catalog_route, "_fetch_tree", lambda *a, **k: ("sha-w", [("教材/数学/逻辑.pdf", "b1", 1)]))
-    monkeypatch.setattr(library_route, "_download_parts", lambda c, m, **k: [_make_textbook()])
     monkeypatch.setattr(ig, "LlmGateway", _StubGateway)
     monkeypatch.setattr(library_route, "LlmGateway", _StubGateway)
     monkeypatch.setenv("LLM_ENDPOINT", "http://stub.local/v1")
     monkeypatch.setenv("LLM_API_KEY", "sk-stub-0123456789")
     monkeypatch.setenv("LLM_MODEL", "stub-model")
     get_settings.cache_clear()
-    yield url
+    yield url, _StaticFetcher
     monkeypatch.delenv("LLM_ENDPOINT", raising=False)
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.delenv("LLM_MODEL", raising=False)
@@ -70,8 +81,8 @@ def wizard_env(monkeypatch: pytest.MonkeyPatch, tmp_path):
 
 
 def test_wizard_creates_full_sprint_idempotent(wizard_env, monkeypatch: pytest.MonkeyPatch) -> None:
-    url = wizard_env
-    with TestClient(create_app(url)) as anon:
+    url, fetcher_factory = wizard_env
+    with TestClient(create_app(url, textbook_fetcher_factory=fetcher_factory)) as anon:
         anon.post("/api/v1/catalog/sync-runs", json={})
         rid = anon.get("/api/v1/catalog/search", params={"q": "逻辑"}).json()[0]["id"]
 
@@ -80,7 +91,7 @@ def test_wizard_creates_full_sprint_idempotent(wizard_env, monkeypatch: pytest.M
 
     get_settings.cache_clear()
     try:
-        with TestClient(create_app(url)) as client:
+        with TestClient(create_app(url, textbook_fetcher_factory=fetcher_factory)) as client:
             client.post("/api/v1/auth/register", json={"username": "alice", "password": "password-123"})
             token = client.post(
                 "/api/v1/auth/login", json={"username": "alice", "password": "password-123"}
@@ -127,8 +138,8 @@ def test_wizard_creates_full_sprint_idempotent(wizard_env, monkeypatch: pytest.M
 
 
 def test_wizard_requires_confirmed_concepts(wizard_env, monkeypatch: pytest.MonkeyPatch) -> None:
-    url = wizard_env
-    with TestClient(create_app(url)) as anon:
+    url, fetcher_factory = wizard_env
+    with TestClient(create_app(url, textbook_fetcher_factory=fetcher_factory)) as anon:
         anon.post("/api/v1/catalog/sync-runs", json={})
         rid = anon.get("/api/v1/catalog/search", params={"q": "逻辑"}).json()[0]["id"]
     monkeypatch.setenv("AUTH_SECRET", "m19-003-wiz2-secret-0123456789abcdef")
@@ -136,7 +147,7 @@ def test_wizard_requires_confirmed_concepts(wizard_env, monkeypatch: pytest.Monk
 
     get_settings.cache_clear()
     try:
-        with TestClient(create_app(url)) as client:
+        with TestClient(create_app(url, textbook_fetcher_factory=fetcher_factory)) as client:
             client.post("/api/v1/auth/register", json={"username": "alice", "password": "password-123"})
             token = client.post(
                 "/api/v1/auth/login", json={"username": "alice", "password": "password-123"}

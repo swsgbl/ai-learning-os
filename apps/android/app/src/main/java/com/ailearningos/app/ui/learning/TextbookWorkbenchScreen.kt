@@ -1,16 +1,23 @@
 package com.ailearningos.app.ui.learning
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Badge
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -20,137 +27,290 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ailearningos.app.data.remote.CatalogResourceDto
+import com.ailearningos.app.data.remote.ImportJobDto
+import com.ailearningos.app.ui.common.ErrorView
+import com.ailearningos.app.ui.common.LoadingView
+import com.ailearningos.app.ui.components.AiosTopBar
+import com.ailearningos.app.ui.components.PaperCard
+import com.ailearningos.app.ui.components.PillChip
+import com.ailearningos.app.ui.components.SectionHeader
+import com.ailearningos.app.ui.icons.AiosIcons
+import com.ailearningos.app.ui.theme.AiosColors
 
 /**
- * M20-001 教材工作台（App/Web 同步）：目录搜索 → 导入 → 我的书架
- * （分态操作：解析/OCR/概念/一键开冲刺）。服务端权威——本屏只投影。
+ * 教材工作台（App/Web 同步）：目录搜索 → 导入 → 我的书架（分态操作：解析/OCR/
+ * 概念/一键开冲刺）。服务端权威——本屏只投影。
+ *
+ * 2026-12：导入后自动把书取回本机（断点续传、校验 sha256），书架上「打开教材」
+ * 离线也能用；服务器入库的进度逐片可见，不再是一个卡住的「导入中…」。
  */
 @Composable
-fun TextbookWorkbenchScreen(viewModel: TextbookViewModel) {
+fun TextbookWorkbenchScreen(viewModel: TextbookViewModel, onBack: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     LaunchedEffect(Unit) { viewModel.refreshShelf() }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("教材工作台", style = MaterialTheme.typography.titleLarge)
-        Text(
-            "搜教材目录（ChinaTextbook）→ 导入我的教材 → 解析 → 一键开学习冲刺",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        state.error?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        item(key = "topbar") { AiosTopBar(title = "教材工作台", onBack = onBack) }
+        item(key = "intro") {
+            Text(
+                "搜教材目录 → 导入：服务器先把书存进自己的库，再自动存到这台手机，" +
+                    "之后离线也能打开；解析后可以一键开学习冲刺。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = AiosColors.muted,
+                modifier = Modifier.padding(horizontal = 6.dp),
+            )
         }
-        state.notice?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        state.error?.let { message ->
+            item(key = "error") { MessageLine(message, warning = true, onClick = viewModel::dismissMessages) }
+        }
+        state.notice?.let { message ->
+            item(key = "notice") { MessageLine(message, warning = false, onClick = viewModel::dismissMessages) }
         }
 
         // ---------- 目录搜索 ----------
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = state.query,
-                onValueChange = viewModel::setQuery,
-                placeholder = { Text("搜书名，如：高等数学") },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-            )
-            Button(
-                onClick = viewModel::search,
-                enabled = !state.searching && state.query.isNotBlank(),
-            ) { Text(if (state.searching) "…" else "搜索") }
+        item(key = "search") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = state.query,
+                    onValueChange = viewModel::setQuery,
+                    placeholder = { Text("搜书名，如：一年级数学") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                )
+                Button(
+                    onClick = viewModel::search,
+                    enabled = !state.searching && state.query.isNotBlank(),
+                ) { Text(if (state.searching) "…" else "搜索") }
+            }
         }
-        state.searchResults?.let { results ->
-            Text("目录命中 ${results.size} 条", style = MaterialTheme.typography.labelMedium)
-            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(results, key = { it.id }) { resource ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(resource.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2)
-                            Text(
-                                listOf(resource.educationStage, resource.subject, resource.grade)
-                                    .filter { it.isNotBlank() }.joinToString(" · ")
-                                    .ifEmpty { "未分类" },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { viewModel.importResource(resource.id) },
-                            enabled = state.importingId == null,
-                        ) { Text(if (state.importingId == resource.id) "导入中…" else "导入") }
-                    }
-                }
+        val results = state.searchResults
+        if (results != null) {
+            item(key = "results-header") {
+                SectionHeader(
+                    title = "目录命中 ${results.size} 条",
+                    caption = "点「导入」即表示你确认对内容有合法使用权",
+                )
+            }
+            items(results, key = { "result-" + it.id }) { resource ->
+                ResultRow(resource = resource, state = state, viewModel = viewModel)
             }
         }
 
-        // ---------- 我的书架 ----------
-        Text("我的教材", style = MaterialTheme.typography.titleMedium)
+        // ---------- 我的教材 ----------
+        item(key = "shelf-header") {
+            SectionHeader(title = "我的教材", caption = "存到本机的书离线也能打开")
+        }
         val shelf = state.imports
         when {
-            state.loadingShelf -> CircularProgressIndicator(Modifier.padding(16.dp))
-            shelf == null || shelf.isEmpty() -> Text(
-                "还没有导入的教材——搜到书后点「导入」（你需确认对内容有合法使用权）",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            else -> LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(shelf, key = { it.id }) { job ->
-                    ShelfItem(job = job, busy = state.busyJobId == job.id, viewModel = viewModel)
-                }
+            shelf == null && state.loadingShelf -> item(key = "shelf-loading") { LoadingView("正在加载我的教材…") }
+            shelf == null -> item(key = "shelf-error") {
+                ErrorView("我的教材暂时拿不到", onRetry = viewModel::refreshShelf)
+            }
+            shelf.isEmpty() -> item(key = "shelf-empty") {
+                Text(
+                    "还没有导入的教材——搜到书后点「导入」（你需确认对内容有合法使用权）",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = AiosColors.muted,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 12.dp),
+                )
+            }
+            else -> items(shelf, key = { "shelf-" + it.id }) { job ->
+                ShelfItem(
+                    job = job,
+                    state = state,
+                    viewModel = viewModel,
+                    onOpen = { local ->
+                        if (!TextbookPdfOpener.open(context, local.file)) viewModel.noPdfReader()
+                    },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ShelfItem(
-    job: com.ailearningos.app.data.remote.ImportJobDto,
-    busy: Boolean,
-    viewModel: TextbookViewModel,
-) {
-    val parsed = job.parseStatus == "parsed"
-    val needsOcr = job.parseStatus == "needs_ocr"
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
+private fun MessageLine(message: String, warning: Boolean, onClick: () -> Unit) {
+    // 提示/错误点了就收起（不占着屏幕，也不用另放一个关闭按钮）
+    Text(
+        message,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (warning) AiosColors.bad else AiosColors.accentStrong,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick, onClickLabel = "收起提示")
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+private fun ResultRow(resource: CatalogResourceDto, state: TextbookState, viewModel: TextbookViewModel) {
+    val existing = state.imports?.firstOrNull { it.resourceId == resource.id }
+    // 服务端正在把这本书存进库：进度就地显示——用户点的就是这一行，不用去书架上找
+    val mirror = existing?.let { state.downloadProgress[it.id] }
+    val busy = state.importingId != null || state.busyJobId != null
+    PaperCard(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
         Text(
-            job.title.ifBlank { job.resourceId },
+            resource.title,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Badge { Text(job.status) }
-            if (job.parseStatus.isNotBlank()) Badge { Text(parseLabel(job.parseStatus)) }
+        Text(
+            listOf(resource.educationStage, resource.subject, resource.grade)
+                .filter { it.isNotBlank() }
+                .joinToString(" · ")
+                .ifEmpty { "未分类" },
+            style = MaterialTheme.typography.labelSmall,
+            color = AiosColors.muted,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                "%.1f MB".format(job.sizeBytes / 1048576.0),
+                text = when (existing?.status) {
+                    null -> if (resource.partsCount > 1) "分 ${resource.partsCount} 片下载" else ""
+                    "ready" -> "已在我的教材"
+                    "queued", "downloading" -> mirror?.let { mirrorProgressText(it) } ?: importStatusLabel(existing.status)
+                    "failed", "incomplete_parts" -> "上次导入没有成功"
+                    else -> ""
+                },
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = AiosColors.muted,
+                modifier = Modifier.weight(1f),
             )
+            when (existing?.status) {
+                "ready" -> Unit // 已在书架，去书架操作
+                "queued", "downloading" -> OutlinedButton(onClick = {}, enabled = false) {
+                    Text(importStatusLabel(existing.status))
+                }
+                else -> Button(
+                    onClick = { viewModel.importResource(resource.id) },
+                    enabled = !busy,
+                ) {
+                    val importing = state.importingId == resource.id
+                    Text(
+                        when {
+                            importing -> "导入中…"
+                            existing != null -> "重试导入"
+                            else -> "导入"
+                        },
+                    )
+                }
+            }
+        }
+        if (mirror != null) {
+            LinearProgressIndicator(
+                progress = { mirror.fraction },
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShelfItem(
+    job: ImportJobDto,
+    state: TextbookState,
+    viewModel: TextbookViewModel,
+    onOpen: (com.ailearningos.app.data.local.LocalTextbook) -> Unit,
+) {
+    val busy = state.busyJobId == job.id
+    val local = state.localFiles[job.id]
+    val mirror = state.downloadProgress[job.id]
+    val fetching = state.localProgress[job.id]
+    val parsed = job.parseStatus == "parsed"
+    val needsOcr = job.parseStatus == "needs_ocr"
+    PaperCard {
+        Text(
+            job.title.ifBlank { job.resourceId },
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            PillChip(
+                importStatusLabel(job.status),
+                color = if (job.status == "ready") AiosColors.accentSoft else AiosColors.surface2,
+                contentColor = if (job.status == "ready") AiosColors.accentStrong else AiosColors.muted,
+            )
+            if (job.parseStatus.isNotBlank()) PillChip(parseLabel(job.parseStatus))
+            if (job.sizeBytes > 0) {
+                Text("${formatMegabytes(job.sizeBytes)} MB", style = MaterialTheme.typography.labelSmall, color = AiosColors.muted)
+            }
         }
         if (job.conceptCounts.isNotBlank()) {
             Text("概念（${job.conceptCounts}）", style = MaterialTheme.typography.labelSmall)
         }
-        if (job.status != "ready" && job.error.isNotBlank()) {
-            Text(job.error.take(100), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+        when {
+            mirror != null -> {
+                Text(mirrorProgressText(mirror), style = MaterialTheme.typography.bodySmall, color = AiosColors.muted)
+                LinearProgressIndicator(
+                    progress = { mirror.fraction },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            fetching != null -> {
+                Text(localProgressText(fetching.first, fetching.second), style = MaterialTheme.typography.bodySmall, color = AiosColors.muted)
+                LinearProgressIndicator(
+                    progress = { fraction(fetching.first, fetching.second) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            local != null -> Text(
+                localReadyText(local.sizeBytes),
+                style = MaterialTheme.typography.bodySmall,
+                color = AiosColors.good,
+            )
+            job.status == "ready" -> Text(
+                "已在我方服务器入库，还没存到这台手机",
+                style = MaterialTheme.typography.bodySmall,
+                color = AiosColors.muted,
+            )
+            job.error.isNotBlank() -> Text(
+                job.error.take(100),
+                style = MaterialTheme.typography.labelSmall,
+                color = AiosColors.bad,
+            )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            when {
+                local != null -> Button(onClick = { onOpen(local) }) {
+                    Icon(AiosIcons.BookOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("打开教材")
+                }
+                job.status == "ready" && fetching == null -> OutlinedButton(
+                    onClick = { viewModel.cacheToPhone(job.id) },
+                    enabled = !busy,
+                ) { Text("存到本机") }
+                job.status == "failed" || job.status == "incomplete_parts" -> Button(
+                    onClick = { viewModel.importResource(job.resourceId) },
+                    enabled = !busy,
+                ) { Text("重试导入") }
+            }
             if (job.status == "ready" && job.parseStatus.isBlank()) {
                 OutlinedButton(enabled = !busy, onClick = { viewModel.parseJob(job.id, ocr = false) }) { Text("解析") }
             }
@@ -162,9 +322,31 @@ private fun ShelfItem(
                 Button(enabled = !busy, onClick = { viewModel.createSprint(job.id) }) { Text("一键开冲刺") }
             }
         }
-        if (busy) CircularProgressIndicator(Modifier.padding(4.dp))
     }
 }
+
+/** 进度条用的比例（总数未知时按 0 算——只转圈不下结论）。 */
+internal fun fraction(done: Long, total: Long): Float =
+    if (total <= 0) 0f else (done.toDouble() / total).toFloat().coerceIn(0f, 1f)
+
+/** 服务器入库的进度文案：有字节进度就说「已下载 / 共多少」，没有就只报片数。 */
+internal fun mirrorProgressText(progress: MirrorProgress): String {
+    val parts = if (progress.partsTotal > 0) "${progress.partsFetched}/${progress.partsTotal} 片" else ""
+    val suffix = if (parts.isEmpty()) "" else "（$parts）"
+    val bytes = progress.bytesFetched
+    val total = progress.bytesTotal
+    return when {
+        bytes == null -> if (parts.isEmpty()) "服务器入库中…" else "服务器入库中 $parts"
+        total == null || total <= 0 -> "服务器入库中 已下载 ${formatMegabytes(bytes)} MB$suffix"
+        else -> "服务器入库中 ${formatMegabytes(bytes)} / ${formatMegabytes(total)} MB$suffix"
+    }
+}
+
+internal fun localProgressText(done: Long, total: Long): String =
+    if (total > 0) "正在存到本机 ${(fraction(done, total) * 100).toInt()}%" else "正在存到本机…"
+
+internal fun localReadyText(sizeBytes: Long): String =
+    "已存到本机 · ${formatMegabytes(sizeBytes)} MB · 可离线打开"
 
 private fun parseLabel(status: String): String = when (status) {
     "parsed" -> "已解析"

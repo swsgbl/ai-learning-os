@@ -55,6 +55,8 @@ class PartInfo:
 
     part_index: int
     source_path: str
+    #: tree 给的 blob 字节数（没给就是 None——不虚构）
+    size_bytes: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +74,8 @@ class CatalogEntry:
     mime_type: str = ""
     is_part: bool = False
     parts: tuple[PartInfo, ...] = field(default_factory=tuple)
+    #: 整本的字节数（分片组 = 各片之和；有一片没给就是 None）
+    size_bytes: int | None = None
 
     @property
     def logical_path(self) -> str:
@@ -159,6 +163,7 @@ def normalize_path(raw_path: str, size_bytes: int | None = None) -> CatalogEntry
         edition_hint=edition_hint,
         mime_type="application/pdf",
         is_part=is_part,
+        size_bytes=size_bytes,
     )
 
 
@@ -185,6 +190,14 @@ def group_parts(entries: list[CatalogEntry]) -> list[CatalogEntry]:
             key=lambda e: int(_PART_PATTERN.search(e.source_path).group(1)),  # type: ignore[union-attr]
         )
         base = standalone_by_path.get(logical, ordered[0])
+        part_infos = tuple(
+            PartInfo(
+                part_index=int(_PART_PATTERN.search(p.source_path).group(1)),  # type: ignore[union-attr]
+                source_path=p.source_path,
+                size_bytes=p.size_bytes,
+            )
+            for p in ordered
+        )
         merged.append(
             CatalogEntry(
                 source_path=logical,
@@ -197,12 +210,12 @@ def group_parts(entries: list[CatalogEntry]) -> list[CatalogEntry]:
                 edition_hint=base.edition_hint,
                 mime_type=base.mime_type,
                 is_part=True,
-                parts=tuple(
-                    PartInfo(
-                        part_index=int(_PART_PATTERN.search(p.source_path).group(1)),  # type: ignore[union-attr]
-                        source_path=p.source_path,
-                    )
-                    for p in ordered
+                parts=part_infos,
+                # 整本大小 = 各片之和（导入时下载的是分片，不是同名的整本文件）
+                size_bytes=(
+                    sum(part.size_bytes for part in part_infos)  # type: ignore[arg-type]
+                    if all(part.size_bytes is not None for part in part_infos)
+                    else None
                 ),
             )
         )
@@ -225,8 +238,8 @@ def summarize_sync(
         raise CatalogSyncError("commit_sha 为空——同步必须 pin 快照（不跟随浮动分支）")
     entries: list[CatalogEntry] = []
     discovered = 0
-    for path, _blob_id, _size in tree_paths:
-        entry = normalize_path(path)
+    for path, _blob_id, size in tree_paths:
+        entry = normalize_path(path, size)
         if entry is None:
             continue
         discovered += 1

@@ -12,8 +12,7 @@ import { Flip, gsap, useMotion } from "@/lib/gsap";
 import { MOTION } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { PaperCard } from "@/components/paper-card";
-import { Bookshelf } from "@/components/library/bookshelf";
-import { CatalogSection } from "@/components/library/catalog-section";
+import { TextbookWorkspace } from "@/components/library/textbook-workspace";
 import { ErrorState, EmptyState } from "@/components/states";
 import { Input } from "@/components/ui/input";
 
@@ -125,15 +124,8 @@ export function LibraryView() {
         <p className="mt-2 max-w-xl text-sm text-muted">可练试卷与教材目录检索。</p>
       </div>
 
-      {/* M18-002 找教材：ChinaTextbook 目录（Mode A 元数据外链） */}
-      <div data-animate="block">
-        <CatalogSection />
-      </div>
-
-      {/* M19-004 我的教材工作台：导入→解析→概念→一键冲刺 */}
-      <div data-animate="block">
-        <Bookshelf />
-      </div>
+      {/* M18-002 找教材 + M19-004 我的教材工作台：导入（服务端入库）→ 下载到本机 → 解析 → 概念 → 一键冲刺 */}
+      <TextbookWorkspace />
 
       <div data-animate="block" className="space-y-3">
         <div className="relative">

@@ -64,6 +64,7 @@ class _StubGateway:
 
 @pytest.fixture()
 def slice_env(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    """url + 替身下载器工厂（不打真网）：yield (url, fetcher_factory)。"""
     from app.core.config import get_settings
 
     url = f"sqlite+aiosqlite:///{tmp_path / 'vs.db'}"
@@ -74,7 +75,15 @@ def slice_env(monkeypatch: pytest.MonkeyPatch, tmp_path):
     monkeypatch.setattr(
         catalog_route, "_fetch_tree", lambda *a, **k: ("sha-vs", [("教材/数学/逻辑.pdf", "b1", 1)])
     )
-    monkeypatch.setattr(library_route, "_download_parts", lambda c, m, **k: [_make_textbook()])
+
+    class _StaticFetcher:
+        def fetch(self, *, commit_sha, manifest, dest, on_progress=None, on_bytes=None, should_stop=None) -> int:
+            data = _make_textbook()
+            dest.write(data)
+            if on_progress is not None:
+                on_progress(1, 1)
+            return len(data)
+
     monkeypatch.setattr(ig, "LlmGateway", _StubGateway)
     monkeypatch.setattr(library_route, "LlmGateway", _StubGateway)
 
@@ -82,7 +91,7 @@ def slice_env(monkeypatch: pytest.MonkeyPatch, tmp_path):
     monkeypatch.setenv("LLM_API_KEY", "sk-stub-0123456789")
     monkeypatch.setenv("LLM_MODEL", "stub-model")
     get_settings.cache_clear()
-    yield url
+    yield url, _StaticFetcher
     monkeypatch.delenv("LLM_ENDPOINT", raising=False)
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.delenv("LLM_MODEL", raising=False)
@@ -90,7 +99,7 @@ def slice_env(monkeypatch: pytest.MonkeyPatch, tmp_path):
 
 
 def test_textbook_to_mastery_vertical_slice(slice_env, monkeypatch: pytest.MonkeyPatch) -> None:
-    url = slice_env
+    url, fetcher_factory = slice_env
     # 步 1：目录 → 私有导入
     with TestClient(create_app(url)) as anon:
         seed = anon.post("/api/v1/catalog/sync-runs", json={})
@@ -102,7 +111,7 @@ def test_textbook_to_mastery_vertical_slice(slice_env, monkeypatch: pytest.Monke
 
     get_settings.cache_clear()
     try:
-        with TestClient(create_app(url)) as client:
+        with TestClient(create_app(url, textbook_fetcher_factory=fetcher_factory)) as client:
             client.post("/api/v1/auth/register", json={"username": "alice", "password": "password-123"})
             token = client.post(
                 "/api/v1/auth/login", json={"username": "alice", "password": "password-123"}

@@ -1,19 +1,25 @@
 "use client";
 
-// M18-002 找教材（审计升级包 UX「找课程/教材」入口）：ChinaTextbook 目录
-// Mode A——只搜元数据与外链（许可状态如实展示；未知许可 = 不镜像原文，
-// 打开来源跳转 GitHub raw）。
+// M18-002 找教材（审计升级包 UX「找课程/教材」入口）：ChinaTextbook 目录。
+// 2026-12：点「导入」= 让服务器把这本书存进自己的库（共享镜像缓存），
+// 之后下载到本机不依赖来源站点；「来源」外链保留（许可状态如实展示）。
 import { useCallback, useEffect, useState } from "react";
 import { ExternalLink, Search } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import {
+  importProgressFraction,
+  importProgressText,
+  type ShelvedJobLike,
+} from "@/lib/textbook-import";
 import type { CatalogResource } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 
 const PERMISSION_LABELS: Record<string, string> = {
-  metadata_only: "目录模式（未验证许可——仅外链）",
+  metadata_only: "许可未逐册核验",
   user_private: "私有导入",
   approved_shared: "已授权共享",
   review_required: "许可审核中",
@@ -21,7 +27,25 @@ const PERMISSION_LABELS: Record<string, string> = {
   unknown: "许可未知",
 };
 
-export function CatalogSection() {
+export function CatalogSection({
+  onImport,
+  importingId = null,
+  importError = null,
+  importedIds,
+  waiting,
+  importNotice = null,
+}: {
+  /** 点「导入」：服务器把书存进库，书架开始显示入库进度 */
+  onImport?: (resourceId: string, title: string) => Promise<void>;
+  importingId?: string | null;
+  importError?: string | null;
+  /** 已在「我的教材」里的书：不再给「导入」，如实标出来 */
+  importedIds?: ReadonlySet<string>;
+  /** 正在服务器入库的书（目录条目 id → 任务）：进度就地显示在这一行 */
+  waiting?: ReadonlyMap<string, ShelvedJobLike>;
+  /** 点「导入」后的回执（书还在入库 / 已入库） */
+  importNotice?: string | null;
+}) {
   const [query, setQuery] = useState("");
   const [submitted, setSubmitted] = useState("");
   const [results, setResults] = useState<CatalogResource[] | null>(null);
@@ -54,7 +78,8 @@ export function CatalogSection() {
         <div>
           <p className="text-sm font-medium">找教材（ChinaTextbook 目录）</p>
           <p className="mt-1 text-xs text-muted">
-            中小学到大学教材目录检索——许可未逐册核验，一律目录模式：展示元数据与来源外链，不镜像原文。
+            中小学到大学教材目录检索。点「导入」即表示你确认对内容有合法使用权：服务器先把书存进自己的库，
+            之后下载到本机不依赖来源站点。
           </p>
         </div>
       </div>
@@ -68,7 +93,7 @@ export function CatalogSection() {
         <Input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="搜索书名，如：高等数学、七年级、线性代数"
+          placeholder="搜索书名，如：高等数学、七年级、一年级数学"
           aria-label="搜索教材目录"
           className="max-w-md"
         />
@@ -78,6 +103,16 @@ export function CatalogSection() {
         </Button>
       </form>
       {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
+      {importError && (
+        <p className="mt-2 text-sm text-destructive" role="alert">
+          {importError}
+        </p>
+      )}
+      {importNotice && (
+        <p className="mt-2 text-xs text-muted" role="status" aria-live="polite">
+          {importNotice}
+        </p>
+      )}
       {results !== null && (
         <>
           <p className="mt-3 text-xs text-muted">
@@ -85,38 +120,71 @@ export function CatalogSection() {
             {results.length >= 30 ? "（前 30）" : ""}
           </p>
           <ul className="mt-2 max-h-80 space-y-1.5 overflow-y-auto pr-1 text-sm">
-            {results.map((resource) => (
-              <li
-                key={resource.id}
-                className="flex items-center justify-between gap-3 rounded border px-3 py-2"
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-medium">{resource.title}</p>
-                  <p className="mt-0.5 truncate text-xs text-muted">
-                    {[resource.education_stage, resource.subject, resource.grade, resource.volume]
-                      .filter(Boolean)
-                      .join(" · ") || "未分类"}
-                    {resource.parts_count > 0 && ` · ${resource.parts_count} 分片`}
-                    {" · "}
-                    {resource.provider}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <Badge tone="mute">
-                    {PERMISSION_LABELS[resource.permission_status] ?? resource.permission_status}
-                  </Badge>
-                  <a
-                    href={resource.source_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-xs text-muted hover:text-ink"
-                  >
-                    <ExternalLink className="size-3" aria-hidden="true" />
-                    来源
-                  </a>
-                </div>
-              </li>
-            ))}
+            {results.map((resource) => {
+              const inProgress = waiting?.get(resource.id);
+              const fraction = inProgress ? importProgressFraction(inProgress) : null;
+              return (
+                <li
+                  key={resource.id}
+                  className="flex items-center justify-between gap-3 rounded border px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium">{resource.title}</p>
+                    <p className="mt-0.5 truncate text-xs text-muted">
+                      {[resource.education_stage, resource.subject, resource.grade, resource.volume]
+                        .filter(Boolean)
+                        .join(" · ") || "未分类"}
+                      {resource.parts_count > 0 && ` · ${resource.parts_count} 分片`}
+                      {" · "}
+                      {resource.provider}
+                    </p>
+                    {/* 用户点的就是这一行：入库进度就地显示（文字每次轮询都变，不走 aria-live） */}
+                    {inProgress && (
+                      <>
+                        <p className="mt-1 text-xs text-muted">{importProgressText(inProgress)}</p>
+                        {fraction !== null && (
+                          <Progress
+                            value={fraction * 100}
+                            className="mt-1 h-1.5 max-w-xs"
+                            aria-label="服务器入库进度"
+                          />
+                        )}
+                      </>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Badge tone="mute">
+                      {PERMISSION_LABELS[resource.permission_status] ?? resource.permission_status}
+                    </Badge>
+                    {inProgress ? (
+                      <span className="text-xs text-muted">服务器入库中</span>
+                    ) : importedIds?.has(resource.id) ? (
+                      <span className="text-xs text-muted">已在我的教材</span>
+                    ) : (
+                      onImport && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={importingId !== null}
+                          onClick={() => void onImport(resource.id, resource.title)}
+                        >
+                          {importingId === resource.id ? "导入中…" : "导入"}
+                        </Button>
+                      )
+                    )}
+                    <a
+                      href={resource.source_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs text-muted hover:text-ink"
+                    >
+                      <ExternalLink className="size-3" aria-hidden="true" />
+                      来源
+                    </a>
+                  </div>
+                </li>
+              );
+            })}
             {results.length === 0 && (
               <li className="py-6 text-center text-xs text-muted">
                 无命中——换关键词，或等待管理员同步最新目录快照

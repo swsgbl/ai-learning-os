@@ -123,6 +123,45 @@ def test_resource_detail_404(app_client) -> None:
     assert client.get("/api/v1/catalog/resources/rr_missing").status_code == 404
 
 
+def test_sync_records_sizes_and_backfills_older_rows(app_client, tmp_path) -> None:
+    """目录记下每本书的大小（导入进度条的「共多少」）；旧目录行没记的，同一 commit 重跑补上。"""
+    import json
+    import sqlite3
+
+    client, _ = app_client
+    client.post("/api/v1/catalog/sync-runs", json={})
+    db_path = tmp_path / "catalog.db"
+
+    def stored() -> dict[str, tuple[list, dict]]:
+        with sqlite3.connect(db_path) as conn:
+            return {
+                path: (json.loads(parts), json.loads(meta))
+                for path, parts, meta in conn.execute(
+                    "SELECT source_path, parts_json, metadata_json FROM resource_records"
+                )
+            }
+
+    group = "初中/数学/人教版/七年级上册.pdf"
+    group_parts, group_meta = stored()[group]
+    assert [part["size"] for part in group_parts] == [35_000_000, 35_000_000]
+    assert group_meta["size_bytes"] == 70_000_000  # 分片组 = 各片之和
+    assert stored()["大学/高等数学/同济第七版.pdf"][1]["size_bytes"] == 8_000_000
+
+    # 同一 commit 再跑：幂等，全 unchanged
+    assert client.post("/api/v1/catalog/sync-runs", json={}).json()["counters"]["unchanged"] == 2
+
+    # 「旧目录」：同一 commit 但当年没记大小 → 重跑补记，并如实计 updated
+    unsized = json.dumps([{"part_index": p["part_index"], "source_path": p["source_path"]} for p in group_parts])
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE resource_records SET metadata_json=?, parts_json=? WHERE source_path=?",
+            (json.dumps({"source_blob_count": 2}), unsized, group),
+        )
+    counters = client.post("/api/v1/catalog/sync-runs", json={}).json()["counters"]
+    assert (counters["updated"], counters["unchanged"]) == (1, 1)
+    assert stored()[group] == (group_parts, group_meta)
+
+
 def test_sync_requires_admin_when_auth_on(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     """auth-on：普通用户触发同步 403（目录事实源是管理操作）。"""
     from app.core.config import get_settings
