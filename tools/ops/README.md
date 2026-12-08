@@ -1623,10 +1623,10 @@ python tools/ops/production_drift_watch.py --execute \
 - **固定画像 + 常量锚点**：compose project
   `aios-m14-03-production-rehearsal`（--profile local + --profile search
   覆盖七服务：postgres/redis/minio/api/web/livekit/searxng）；API/Web
-  镜像锚点为已批准的生产发布镜像（当前 `aios/api:m29-production-v1` =
-  `sha256:32c2dafdb5a353d6a4ad9604a86f5fc9628b1dd0f765463546fcbfb92178ede8`、
-  `aios/web:m24-production-v1` =
-  `sha256:6bd32f08a88f48b6a53b725368ddae31c6ee54a2c36bf251bd6b06ac8642ce7d`；
+  镜像锚点为已批准的生产发布镜像（当前 `aios/api:m31-production-v1` =
+  `sha256:d0a94c61d45b5728f32298d0f1f1a351c5cbe70d066606257144e01b089e27dc`、
+  `aios/web:m26-production-v1` =
+  `sha256:af9f60cf870453dea0a0c87742a6fe97fa98ed8069f7e30718c5563dfe5ec4e0`；
   以 `production_drift_watch.py` 的 `EXPECTED_ANCHORS` 为准）
   烘烤为常量——绝不取自请求/env/文件，不可经 CLI 注入。
 - **只读采集面**：① `docker compose ps --format json`（七服务存在性 +

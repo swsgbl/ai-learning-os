@@ -368,3 +368,34 @@ healthy——**api 中断约 2–5 秒**；其余 6 个容器保持 8 小时前�
 - 切换前核对：容器内 CSS 含 `f3e9d2`、不含 `f6f5f1`；HTML `href="/aios/_next/..."`。
 - pin 备份 `artifacts/ops/m24-web-cutover/`；`AIOS_WEB_IMAGE_TAG` m23 → m24；只重建 web。
 - drift-watch 锚点同步：旧锚点 pass=26 fail=2（web tag/digest），新锚点 pass=28 fail=0。
+
+## 14. 第十次同步（2026-12-09）：api 切到 `m31-production-v1`（教材入库镜像 + 课程管理 + 对象存储读缺键修复），web 切到 `m26-production-v1`（搜教材显示版本-出版社）
+
+#570 / #571 / #573 合并后切换。**中间有一次回归与回滚，如实记录**：00:41 api 先切到
+`m30-production-v1`（#570），4 分钟后启动整批预取返回 500——MinIO 实现读不存在的键抛
+`ClientError(NoSuchKey)`，而调用方只接 `KeyError`：凡是共享缓存里还没有的书，点导入都会 500。
+00:47:00 回滚到 `m29-production-v1`（m30 在线约 5 分 42 秒）。修复（#571：存储层翻译、两种后端同一契约的
+测试、Docker 冒烟加真 MinIO 探针）之后以 m31 重新上线。细节见
+`docs/evidence/textbook-mirror-course-manage-2026-12/README.md` §6。
+
+| 服务 | tag | image ID | 构建时间（UTC） | 来源 |
+|---|---|---|---|---|
+| api | `aios/api:m31-production-v1` | `sha256:d0a94c61d45b5728f32298d0f1f1a351c5cbe70d066606257144e01b089e27dc` | 2026-12-08 17:59:43 | main `bde264dd`（#573 合并提交；api 内容 = #570 + #571；镜像标签 `org.opencontainers.image.revision` = `bde264dd…`、`/api/v1/version` → `bde264d`，本机与公网入口一致） |
+| web | `aios/web:m26-production-v1` | `sha256:af9f60cf870453dea0a0c87742a6fe97fa98ed8069f7e30718c5563dfe5ec4e0` | 2026-12-08 17:59:55 | main `bde264dd`（同上；web 内容 = #570 + #573） |
+
+- **切换前核对（m31，补上 m30 缺的那一步）**：镜像内相对 m30 基线改动的 2 个文件与合并提交逐个一致；
+  一次性容器（生产入口 `app.voice_entrypoint:app`，内存对象存储）冒烟 11/11；再用同一镜像、生产入口，
+  对**真实 MinIO + 真实 PostgreSQL** 的一次性环境：那条在生产上失败的只读探针通过（缺键 → None）、
+  目录同步 2087 条、预取 20 本 0 失败、导入字节与 sha256 一致。
+- 切换：api 的 pin 备份到 `artifacts/ops/m31-production-cutover/`，`AIOS_IMAGE_TAG` m29 → m31，只重建 api，
+  02:04:02–02:04:04（+08:00）；web 的 pin 备份到 `artifacts/ops/m26-web-cutover/`，`AIOS_WEB_IMAGE_TAG` m25 → m26，
+  只重建 web，02:10:05–02:10:06（api 容器未受影响——当时整批预取正在里面跑）。
+  本机与公网 `/health` 200、`/api/v1/version` = `bde264d`；公网样式表 200 且含纸色令牌。
+- 生产只读探针（m31，容器内）：`read_cache_meta(不存在的键)` → None、`exists(不存在的键)` → False。
+- 生产端到端（公网入口，一次性验证账号 `verify_mirror_1209`）：没缓存的书导入 7.0 秒就绪、已预取的书 0.2 秒；
+  取回 6,850,073 / 5,712,583 字节，sha256 与服务端一致；Web 真实浏览器点「下载到本机」拿到同一份文件。
+- 整批预取 02:04:31 启动（2087 本 / 46.6 GB），在 api 容器里无人值守运行。
+- 中间经过、不再使用的镜像：api `m30-production-v1` = `sha256:8c2b8c1e3b88e6ecc96fbd311e0968bc65b50e9cd224e429803a68c66853e68b`
+  （main `bee19b3d`，00:41:16–00:46:58 在线）；web `m25-production-v1` = `sha256:27c536e88db97a8ccef94b9c1b8d92153bbcdf32f4f144139534ad111ada417a`
+  （main `bee19b3d`，00:44:49–02:10:05 在线）。
+- drift-watch 锚点同步：旧锚点 pass=24 fail=4（api tag/digest、web tag/digest），新锚点 pass=28 fail=0（drift=false）。

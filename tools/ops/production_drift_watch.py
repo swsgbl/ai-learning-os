@@ -30,10 +30,10 @@ supervisor 在获准窗口运行）：
   tag → image ID 解析，抓「tag 被移到新镜像」的漂移）。
 - 镜像锚点（已批准的生产发布镜像、烘烤为常量，绝不取自请求/env/文件；
   当前批次见 ANCHOR_RELEASE_LABEL）：
-  API ``aios/api:m29-production-v1`` =
-  ``sha256:32c2dafdb5a353d6a4ad9604a86f5fc9628b1dd0f765463546fcbfb92178ede8``；
-  Web ``aios/web:m24-production-v1`` =
-  ``sha256:6bd32f08a88f48b6a53b725368ddae31c6ee54a2c36bf251bd6b06ac8642ce7d``。
+  API ``aios/api:m31-production-v1`` =
+  ``sha256:d0a94c61d45b5728f32298d0f1f1a351c5cbe70d066606257144e01b089e27dc``；
+  Web ``aios/web:m26-production-v1`` =
+  ``sha256:af9f60cf870453dea0a0c87742a6fe97fa98ed8069f7e30718c5563dfe5ec4e0``。
 - digest fail-closed：运行镜像 ID 与 tag 解析 ID 都必须是
   ``sha256:<64 位小写 hex>`` 精确形态且逐字符等于锚点 digest——**tag
   相同绝不冒充 digest 通过**；digest 无法取得/不可解析（容器 inspect
@@ -138,7 +138,7 @@ class ImageAnchor:
 
 
 #: 锚点批次标签（进报告；与 EXPECTED_ANCHORS 同步改）
-ANCHOR_RELEASE_LABEL = "2026-12-07 m29-production-v1 / m24-production-v1"
+ANCHOR_RELEASE_LABEL = "2026-12-09 m31-production-v1 / m26-production-v1"
 
 #: 已批准并实证的生产镜像锚点。每次有意切换 api/web 镜像后必须同步（tag 取自
 #: infra/env.production-recovery 的 AIOS_IMAGE_TAG / AIOS_WEB_IMAGE_TAG，digest =
@@ -148,13 +148,13 @@ ANCHOR_RELEASE_LABEL = "2026-12-07 m29-production-v1 / m24-production-v1"
 EXPECTED_ANCHORS: dict[str, ImageAnchor] = {
     "api": ImageAnchor(
         service="api",
-        tag="aios/api:m29-production-v1",
-        digest_hex="32c2dafdb5a353d6a4ad9604a86f5fc9628b1dd0f765463546fcbfb92178ede8",
+        tag="aios/api:m31-production-v1",
+        digest_hex="d0a94c61d45b5728f32298d0f1f1a351c5cbe70d066606257144e01b089e27dc",
     ),
     "web": ImageAnchor(
         service="web",
-        tag="aios/web:m24-production-v1",
-        digest_hex="6bd32f08a88f48b6a53b725368ddae31c6ee54a2c36bf251bd6b06ac8642ce7d",
+        tag="aios/web:m26-production-v1",
+        digest_hex="af9f60cf870453dea0a0c87742a6fe97fa98ed8069f7e30718c5563dfe5ec4e0",
     ),
 }
 for _anchor in EXPECTED_ANCHORS.values():
