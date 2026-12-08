@@ -171,6 +171,15 @@ private fun ResultRow(resource: CatalogResourceDto, state: TextbookState, viewMo
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        // 同名的教材有七八个版本：版本-出版社单独一行、加重——用户靠它挑出自己学校用的那本
+        catalogEdition(resource.sourcePath)?.let { edition ->
+            Text(
+                edition,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = AiosColors.ink,
+            )
+        }
         Text(
             listOf(resource.educationStage, resource.subject, resource.grade)
                 .filter { it.isNotBlank() }
@@ -328,6 +337,14 @@ private fun ShelfItem(
 /** 进度条用的比例（总数未知时按 0 算——只转圈不下结论）。 */
 internal fun fraction(done: Long, total: Long): Float =
     if (total <= 0) 0f else (done.toDouble() / total).toFloat().coerceIn(0f, 1f)
+
+/**
+ * 来源路径里「版本-出版社」那一段（目录形如 学段/学科/人教版-人民教育出版社/年级/书名）。
+ * 同名的教材有七八个版本，书名和学段学科年级全都一样，只有这一段能告诉用户是哪一版。
+ * 第三段里没有「版」就不猜（中考真题集那几条的第三段不是出版社）。
+ */
+internal fun catalogEdition(sourcePath: String): String? =
+    sourcePath.split("/").getOrNull(2)?.trim()?.takeIf { it.contains("版") }
 
 /** 服务器入库的进度文案：有字节进度就说「已下载 / 共多少」，没有就只报片数。 */
 internal fun mirrorProgressText(progress: MirrorProgress): String {

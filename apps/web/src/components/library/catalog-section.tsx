@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ExternalLink, Search } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import {
+  catalogEdition,
   importProgressFraction,
   importProgressText,
   type ShelvedJobLike,
@@ -130,6 +131,12 @@ export function CatalogSection({
                 >
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium">{resource.title}</p>
+                    {/* 同名的教材有七八个版本：版本-出版社单独一行、加粗——用户靠它挑出自己学校用的那本 */}
+                    {catalogEdition(resource.source_path) && (
+                      <p className="mt-0.5 truncate text-xs font-medium">
+                        {catalogEdition(resource.source_path)}
+                      </p>
+                    )}
                     <p className="mt-0.5 truncate text-xs text-muted">
                       {[resource.education_stage, resource.subject, resource.grade, resource.volume]
                         .filter(Boolean)

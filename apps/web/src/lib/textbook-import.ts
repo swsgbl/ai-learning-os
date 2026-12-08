@@ -1,6 +1,6 @@
 // 教材导入的展示规则（纯函数，组件只投影）。
 // 2026-12：导入 = 服务端把书下载进共享缓存（后台进行、逐片上报进度），
-// 就绪后用户再「下载到本机」。这里只负责状态文案、进度与文件名。
+// 就绪后用户再「下载到本机」。这里只负责状态文案、进度、文件名与目录条目的分类说明。
 
 export type ImportJobLike = {
   status: string;
@@ -111,4 +111,14 @@ export function pdfFilename(disposition: string | null | undefined, title: strin
   const cleaned = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim();
   const base = (cleaned || "textbook").replace(/\.pdf$/i, "").slice(0, 80);
   return `${base}.pdf`;
+}
+
+/**
+ * 来源路径里「版本-出版社」那一段（目录形如 学段/学科/人教版-人民教育出版社/年级/书名）。
+ * 同名的教材有七八个版本，书名和学段学科年级全都一样，只有这一段能告诉用户是哪一版。
+ * 第三段里没有「版」就不猜（中考真题集那几条的第三段不是出版社）。
+ */
+export function catalogEdition(sourcePath: string): string | null {
+  const segment = sourcePath.split("/")[2]?.trim() ?? "";
+  return segment.includes("版") ? segment : null;
 }
