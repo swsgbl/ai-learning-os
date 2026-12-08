@@ -152,4 +152,30 @@ pcode=$(curl -s -o /dev/null -w '%{http_code}' -m 30 -X POST -H "$AUTH" "$API/ap
 [ "$pcode" = "200" ] || fail "重启后 parse -> $pcode（对象丢失 = 存储回退内存实现）"
 say "POST /resources/$rid/parse after restart -> 200"
 
+# --- 6. 对象存储契约（真 MinIO，只读）---
+# 2026-12-09 生产回归：MinIO 实现读不存在的键抛 ClientError(NoSuchKey)，而调用方
+# （取回 410、教材缓存未命中走下载）只认 KeyError——教材导入整条路 500。单元测试
+# 只有内存替身，全绿；真 MinIO 只在这一步的 compose 栈里出现，所以契约在这里验。
+say "object store contract (real MinIO, read-only)"
+$COMPOSE exec -T api python - <<'PY' || fail "对象存储契约不符（见上方输出）"
+from app.core.config import get_settings
+from app.storage.objectstore import make_object_store
+
+store = make_object_store(get_settings())
+kind = type(store).__name__
+if kind != "MinioObjectStore":
+    raise SystemExit(f"本栈的对象存储应为 MinIO 后端，实际 {kind}")
+missing = "smoke/object-store-contract/never-written.bin"
+try:
+    store.get(missing)
+except KeyError:
+    pass
+else:
+    raise SystemExit(f"{kind}.get(不存在的键) 没有抛 KeyError——调用方的未命中分支走不到")
+if store.exists(missing):
+    raise SystemExit(f"{kind}.exists(不存在的键) 应为 False")
+print(f"{kind}: missing key -> KeyError (get) / False (exists)")
+PY
+say "missing key -> KeyError (get), False (exists) on MinioObjectStore"
+
 say "ALL SMOKE CHECKS PASSED"
