@@ -379,6 +379,44 @@ def test_extend_returns_just_the_chapters_asked_for(gateway):
     assert "只续写了 1 章" in str(short.value)
 
 
+def test_titles_carrying_their_own_chapter_number_are_cleaned_up(gateway):
+    """生产的真实模型照着课程摘要的格式给标题带上章号——应用自己显示「第 N 章 · 标题」，不能重复。"""
+    chapter = {"difficulty": 3, "objectives": "会用", "assessment": "练习"}
+    gateway.replies = [_payload(
+        {"title": "第5章「一元一次方程的拓展应用」", **chapter},
+        {"title": "第 6 章：从方程到不等式入门", **chapter},
+        {"title": "第七讲 —— 代数式的值", **chapter},
+        {"title": "第三章·因式分解", **chapter},
+        {"title": "“去括号与合并同类项”", **chapter},  # 只有引号、没有章号
+        {"title": "第二次工业革命", **chapter},  # 「第二次」不是章号
+        {"title": "第1章", **chapter},  # 只有章号：去掉就什么都不是，原样保留
+    )]
+
+    revisions = editor.extend_with_llm("学会 SQL", _plan(2), 7, _CONFIG)
+
+    assert [revision["title"] for revision in revisions] == [
+        "一元一次方程的拓展应用", "从方程到不等式入门", "代数式的值", "因式分解",
+        "去括号与合并同类项", "第二次工业革命", "第1章",
+    ]
+
+
+def test_prompts_keep_titles_unnumbered_and_deepening_to_one_step(gateway):
+    chapter = {"chapter_no": 1, "title": "一", "objectives": "能", "assessment": "练"}
+    gateway.replies = [_payload(chapter), _payload(chapter), _payload({"title": "新的一章"})]
+
+    editor.deepen_with_llm("学会 SQL", _plan(1), _CONFIG)
+    editor.optimize_with_llm("学会 SQL", _plan(1), "更贴近考试", _CONFIG)
+    editor.extend_with_llm("学会 SQL", _plan(1), 1, _CONFIG)
+
+    deepen_system, optimize_system, extend_system = (asked[0] for asked in gateway.asked)
+    # 「加深一级」在真实模型上会变成学术化的大跃进（初一的课写出「集合论视角」）
+    assert "「加深一级」是往前一小步" in deepen_system
+    assert "更高年级或大学才学的概念" in deepen_system
+    # 三种改法的标题都不能带章号（应用自己显示章号）
+    for system in (deepen_system, optimize_system, extend_system):
+        assert "不要带「第N章」这样的章号" in system
+
+
 def test_unusable_model_output_is_an_honest_failure(gateway):
     from app.llm.gateway import LlmUnavailable
 
