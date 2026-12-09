@@ -28,6 +28,10 @@ _SYSTEM_PROMPT = """你是课程设计师。根据学习目标设计一门自学
 assessments 与 outline 章节一一对应；全部使用学习目标的语言（中文目标
 用中文）。"""
 
+# 每次生成的输出预算（token）：概念 + 4-8 章大纲 + 每章练习题。对生产的真实模型实测
+# 4-8 章用 313-749 token；网关默认只给 1024，练习题写得长的课程会被截断成半截 JSON。
+GENERATION_OUTPUT_TOKENS = 2048
+
 
 class LlmCourseUnavailable(RuntimeError):
     """LLM 动态生成不可用（无 LLM 配置/调用失败/输出不可解析）。"""
@@ -62,7 +66,7 @@ def generate_course_plan_with_llm(goal: str, config: LlmCourseConfig) -> dict:
         ChatMessage(role="user", content=f"学习目标：{goal}"),
     )
     try:
-        raw = gateway.chat(messages, temperature=0.2)
+        raw = gateway.chat(messages, temperature=0.2, max_tokens=GENERATION_OUTPUT_TOKENS)
     except LlmUnavailable as cause:
         raise LlmCourseUnavailable(f"LLM 调用失败：{cause}") from cause
     parsed = _parse_plan(raw)
@@ -118,13 +122,14 @@ def generate_course_plan_with_llm(goal: str, config: LlmCourseConfig) -> dict:
 
 
 def _parse_plan(raw: str) -> dict | None:
-    text = raw.strip()
-    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
-    if fence:
-        text = fence.group(1)
+    text = json_text(raw)
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        # 约定的结构是一个对象；模型偶发把最外层写成数组或 null（改稿那边见过）。
+        # 这算 LLM 失败（调用方回「可以重试」），不是程序异常。
         return None
     concepts = data.get("concepts")
     outline = data.get("outline")
@@ -141,7 +146,7 @@ def _parse_plan(raw: str) -> dict | None:
             return None
         chapters.append(
             {
-                "chapter_no": int(ch.get("chapter_no", index)),
+                "chapter_no": whole_number(ch.get("chapter_no"), index),
                 "title": str(ch["title"]).strip()[:120],
                 "difficulty": _clamp_difficulty(ch.get("difficulty")),
             }
@@ -150,7 +155,7 @@ def _parse_plan(raw: str) -> dict | None:
     for index, item in enumerate(assessments, start=1):
         stems.append(
             {
-                "chapter_no": int(item.get("chapter_no", index)) if isinstance(item, dict) else index,
+                "chapter_no": whole_number(item.get("chapter_no"), index) if isinstance(item, dict) else index,
                 "stem": str(item.get("stem", "")).strip()[:300] if isinstance(item, dict) else "",
             }
         )
@@ -159,6 +164,28 @@ def _parse_plan(raw: str) -> dict | None:
         "outline": chapters,
         "assessments": stems,
     }
+
+
+def json_text(raw: str) -> str:
+    """模型回复里的 JSON 文本：去掉 markdown 围栏；JSON 前后带了说明文字时取最外层括号之间。"""
+    text = raw.strip()
+    fence = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
+    if fence:
+        text = fence.group(1).strip()
+    starts = [position for position in (text.find("{"), text.find("[")) if position >= 0]
+    ends = [position for position in (text.rfind("}"), text.rfind("]")) if position >= 0]
+    if starts and ends and not (text[0] in "{[" and text[-1] in "}]"):
+        return text[min(starts):max(ends) + 1]
+    return text
+
+
+def whole_number(value: object, fallback: int) -> int:
+    """章号：整数或数字串原样用；写成「第2章」就取里面的数字；一个数字都没有（如「二」）用它在列表里的位置。"""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        digits = re.search(r"\d+", str(value or ""))
+        return int(digits.group()) if digits else fallback
 
 
 def _clamp_difficulty(value: object) -> int:
