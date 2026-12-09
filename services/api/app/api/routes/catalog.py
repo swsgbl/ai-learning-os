@@ -15,8 +15,9 @@
 """
 from __future__ import annotations
 
+import contextlib
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -130,6 +131,46 @@ async def _ensure_provider(session) -> ResourceProviderRow:
     return row
 
 
+#: 同步本身只要几秒；running 超过这么久的记录，是进程重启或异常退出留下的。
+_ABANDONED_AFTER = timedelta(hours=1)
+_ABANDONED_ERROR = "同步没有走到头（进程中断），记录在此收尾"
+
+
+async def _close_abandoned_runs(session) -> None:
+    """把先前留在 running 的记录标成 failed；刚开始的（一小时内）不动。"""
+    abandoned = (
+        await session.execute(
+            select(CatalogSyncRunRow).where(
+                CatalogSyncRunRow.status == "running",
+                CatalogSyncRunRow.started_at < _now() - _ABANDONED_AFTER,
+            )
+        )
+    ).scalars().all()
+    for run in abandoned:
+        run.status = "failed"
+        run.error = _ABANDONED_ERROR
+        run.finished_at = _now()
+
+
+async def _mark_failed(sessionmaker, run_id: str, detail: str) -> None:
+    """把同步记录标成 failed；记录本身写不下去（库不可用）时以原始失败为准，不盖掉它。"""
+    with contextlib.suppress(Exception):
+        async with sessionmaker() as session:
+            run = await session.get(CatalogSyncRunRow, run_id)
+            if run is None or run.status != "running":
+                return
+            run.status = "failed"
+            run.error = detail[:500]
+            run.finished_at = _now()
+            await session.commit()
+
+
+def _failure_detail(cause: Exception) -> str:
+    """写进记录的原因：接口错误用它给用户看的说明；其它异常只记类型名（不把内部信息写进库）。"""
+    detail = getattr(cause, "detail", None)
+    return (str(detail) if isinstance(detail, str) else type(cause).__name__)[:500]
+
+
 @router.post("/sync-runs", response_model=SyncRunOut, status_code=201)
 async def create_sync_run(payload: SyncRunRequest, request: Request) -> SyncRunOut:
     """目录同步（Mode A）：pin 快照 → tree 归一化 → 幂等 upsert。"""
@@ -137,8 +178,10 @@ async def create_sync_run(payload: SyncRunRequest, request: Request) -> SyncRunO
     if payload.provider != _PROVIDER_NAME:
         raise HTTPException(status_code=422, detail=f"未知 provider（本期仅 {_PROVIDER_NAME}）")
     run_id = f"csr_{uuid.uuid4().hex[:22]}"
-    async with request.app.state.sessionmaker() as session:
+    sessionmaker = request.app.state.sessionmaker
+    async with sessionmaker() as session:
         provider = await _ensure_provider(session)
+        await _close_abandoned_runs(session)
         session.add(
             CatalogSyncRunRow(
                 id=run_id,
@@ -150,18 +193,21 @@ async def create_sync_run(payload: SyncRunRequest, request: Request) -> SyncRunO
             )
         )
         await session.commit()
+    # 记录已经以 running 落库：之后任何一步失败都要把它标成 failed。以前只有「抓取失败」一条路会标，
+    # 校验失败、落库失败、意料之外的异常都会留下永远的 running（生产上留过一条 2026-10-23 的）。
+    try:
+        return await _sync(sessionmaker, run_id)
+    except Exception as cause:
+        await _mark_failed(sessionmaker, run_id, _failure_detail(cause))
+        raise
+
+
+async def _sync(sessionmaker, run_id: str) -> SyncRunOut:
+    """抓目录 → 归一化 → 幂等 upsert；失败原样上抛（调用方负责把记录标成 failed）。"""
     try:
         commit_sha, blobs = _fetch_tree()
     except (httpx.HTTPError, KeyError) as cause:
-        detail = f"目录抓取失败：{type(cause).__name__}"
-        async with request.app.state.sessionmaker() as session:
-            run = await session.get(CatalogSyncRunRow, run_id)
-            assert run is not None
-            run.status = "failed"
-            run.error = detail[:500]
-            run.finished_at = _now()
-            await session.commit()
-        raise HTTPException(status_code=502, detail=detail) from cause
+        raise HTTPException(status_code=502, detail=f"目录抓取失败：{type(cause).__name__}") from cause
 
     try:
         outcome = summarize_sync(_PROVIDER_NAME, commit_sha, blobs)
@@ -169,7 +215,8 @@ async def create_sync_run(payload: SyncRunRequest, request: Request) -> SyncRunO
         raise HTTPException(status_code=422, detail=str(cause)) from cause
 
     counters = dict(outcome.counters)
-    async with request.app.state.sessionmaker() as session:
+    async with sessionmaker() as session:
+        provider = await _ensure_provider(session)
         existing = {
             row.source_path: row
             for row in (

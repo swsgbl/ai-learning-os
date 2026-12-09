@@ -216,6 +216,120 @@ def test_sync_failure_records_failed_run(app_client) -> None:
     _ = state
 
 
+def _recorded_runs(url: str) -> dict[str, tuple[str, str]]:
+    """直接读库里的同步记录：id →（状态、原因）。"""
+    import sqlite3
+
+    with sqlite3.connect(url.split(":///", 1)[1]) as connection:
+        return {
+            run_id: (status, error)
+            for run_id, status, error in connection.execute("select id, status, error from catalog_sync_runs")
+        }
+
+
+def test_every_failed_step_closes_the_run_record(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """记录先以 running 落库，之后任何一步失败都要标成 failed。
+
+    以前只有「抓取失败」一条路会标；校验失败、落库失败、意料之外的异常都留下永远的 running
+    （生产上留过一条 2026-10-23 的，一个多月后还显示 running）。
+    """
+    import httpx
+
+    import app.api.routes.catalog as catalog_route
+    from app.core.config import get_settings
+    from app.domain.catalog import CatalogSyncError
+
+    def _raise(error):
+        def _fail(*_args, **_kwargs):
+            raise error
+
+        return _fail
+
+    cases = [
+        ("抓取失败", "_fetch_tree", _raise(httpx.ConnectError("network down")), 502, "目录抓取失败：ConnectError"),
+        ("目录校验失败", "summarize_sync", _raise(CatalogSyncError("目录不是分片结构")), 422, "目录不是分片结构"),
+        ("意料之外的异常", "_fetch_tree", _raise(ValueError("意料之外")), ValueError, "ValueError"),
+    ]
+    get_settings.cache_clear()
+    try:
+        for index, (name, target, replacement, outcome, error) in enumerate(cases):
+            url = f"sqlite+aiosqlite:///{tmp_path / f'close-{index}.db'}"
+            with monkeypatch.context() as patch:
+                patch.setattr(catalog_route, "_fetch_tree", lambda *a, **k: ("sha-v1", _TREE_V1))
+                patch.setattr(catalog_route, target, replacement)
+                with TestClient(create_app(url)) as client:
+                    if isinstance(outcome, int):
+                        assert client.post("/api/v1/catalog/sync-runs", json={}).status_code == outcome, name
+                    else:  # 程序异常原样上抛（线上是 500），不吞掉
+                        with pytest.raises(outcome):
+                            client.post("/api/v1/catalog/sync-runs", json={})
+            assert list(_recorded_runs(url).values()) == [("failed", error)], name
+    finally:
+        get_settings.cache_clear()
+
+
+def test_a_failure_while_writing_records_closes_the_run_record(monkeypatch, tmp_path) -> None:
+    """落库那一步库出故障：记录标成 failed，程序异常原样上抛（线上是 500）。"""
+    import app.api.routes.catalog as catalog_route
+    from app.core.config import get_settings
+
+    url = f"sqlite+aiosqlite:///{tmp_path / 'db-down.db'}"
+    real = catalog_route._ensure_provider
+    calls = []
+
+    async def _fail_on_the_second_call(session):
+        # 第一次在写 running 记录之前（照常）；第二次在落库那一步——这时库出故障
+        calls.append(1)
+        if len(calls) > 1:
+            raise RuntimeError("db down")
+        return await real(session)
+
+    monkeypatch.setattr(catalog_route, "_fetch_tree", lambda *a, **k: ("sha-v1", _TREE_V1))
+    monkeypatch.setattr(catalog_route, "_ensure_provider", _fail_on_the_second_call)
+    get_settings.cache_clear()
+    try:
+        with TestClient(create_app(url)) as client, pytest.raises(RuntimeError):
+            client.post("/api/v1/catalog/sync-runs", json={})
+        assert list(_recorded_runs(url).values()) == [("failed", "RuntimeError")]
+    finally:
+        get_settings.cache_clear()
+
+
+def test_a_run_left_running_by_a_dead_process_is_closed_at_the_next_sync(monkeypatch, tmp_path) -> None:
+    """同步只要几秒：running 超过一小时的记录是进程中断留下的，下次同步时收尾；刚开始的不动。"""
+    import sqlite3
+    from datetime import UTC, datetime, timedelta
+
+    import app.api.routes.catalog as catalog_route
+    from app.core.config import get_settings
+
+    url = f"sqlite+aiosqlite:///{tmp_path / 'abandoned.db'}"
+    monkeypatch.setattr(catalog_route, "_fetch_tree", lambda *a, **k: ("sha-v1", _TREE_V1))
+    get_settings.cache_clear()
+    try:
+        with TestClient(create_app(url)):  # 建表
+            pass
+        started = lambda ago: (datetime.now(UTC) - ago).strftime("%Y-%m-%d %H:%M:%S.%f")
+        with sqlite3.connect(url.split(":///", 1)[1]) as connection:
+            connection.executemany(
+                "insert into catalog_sync_runs (id, provider_id, commit_sha, status, counters_json, error, started_at)"
+                " values (?, 'rp_chinatextbook', '', 'running', '{}', '', ?)",
+                [
+                    ("csr_abandoned_old", started(timedelta(days=47))),
+                    ("csr_abandoned_new", started(timedelta(minutes=5))),
+                ],
+            )
+        with TestClient(create_app(url)) as client:
+            assert client.post("/api/v1/catalog/sync-runs", json={}).status_code == 201
+    finally:
+        get_settings.cache_clear()
+
+    runs = _recorded_runs(url)
+    assert runs["csr_abandoned_old"] == ("failed", catalog_route._ABANDONED_ERROR)
+    assert runs["csr_abandoned_new"] == ("running", "")
+    assert [value for key, value in runs.items() if "abandoned" not in key] == [("succeeded", "")]
+
+
 def test_search_tokenized_and_semantics(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     """分词 AND 搜索（用户实测修复：真机搜「一年级数学」返回空）。
 
