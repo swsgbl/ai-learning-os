@@ -426,3 +426,30 @@ healthy——**api 中断约 2–5 秒**；其余 6 个容器保持 8 小时前�
 - 不再使用的镜像：web `m26-production-v1` = `sha256:af9f60cf870453dea0a0c87742a6fe97fa98ed8069f7e30718c5563dfe5ec4e0`
   （main `bde264dd`，02:10:06–04:51:41 在线）。
 - drift-watch 锚点同步：旧锚点 pass=26 fail=2（web tag/digest），新锚点 pass=28 fail=0（drift=false）。
+
+## 16. 第十二次同步（2026-12-09）：api 切到 `m32-production-v1`（定制课程改稿：标题不带章号、「加深」只深一级），只重建 api
+
+#581 合并后切换。问题是对着**生产的真实模型**跑定制课程的改稿时看到的（之前只用桩验过链路）：续写的标题
+自带章号（应用显示的是「第N章 · 标题」，就成了「第5章 · 第5章「…」」，AI 讲师朗读也会重复）；「加深」
+一步跨到了集合论、通解公式，不是初一学生能懂的内容。细节见
+`docs/evidence/textbook-mirror-course-manage-2026-12/README.md` §3。
+
+| 服务 | tag | image ID | 构建时间（UTC） | 来源 |
+|---|---|---|---|---|
+| api | `aios/api:m32-production-v1` | `sha256:c87680a481789df01a6bc25264a1ce0be1f605da3ecd2773f2042f4606014c82` | 2026-12-09 02:04:35 | main `31c97ba1`（#581 合并提交；相对 m31 只多 `services/api/app/domain/llm_course_editor.py` 一个源码文件；`/api/v1/version` → `31c97ba`，本机与公网入口一致） |
+| web | `aios/web:m27-production-v1` | `sha256:7bb674b1d4c80cdc6e1895cd5b150b96bb98fa34f288d5de73286b3148b0d846` | （不变，见 §15） | main `509bbca7` |
+
+- **切换前核对**：镜像内相对 m31 基线改动的 1 个源码文件与合并提交逐字节一致（按 LF 归一比对）；
+  一次性容器（临时 SQLite、合成 secret）冒烟 11/11；用真实模型复验新提示词——续写标题「复杂实际问题建模」
+  「方程解法的逆向应用」，加深后仍是初一能懂的内容。
+- 重启不会打断什么：整批预取 08:19 已全部做完（2087/2087）；导入任务没有排队或下载中的
+  （就绪 8、失败 2、进行中 0）。
+- 切换：pin 备份到 `artifacts/ops/m32-production-cutover/20261209-100947/`（gitignored）。**一次重启同时切两处**——
+  `AIOS_IMAGE_TAG` m31 → m32；App 0.6.2 的真机门禁通过后，「最新版本」五个键
+  （`AIOS_LATEST_ANDROID_VERSION` / `_VERSION_CODE` / `_DOWNLOAD_URL` / `_DOWNLOAD_URL_FALLBACK` / `_SHA256`）
+  0.6.0 / 23 → 0.6.2 / 25。env 文件 42 行里恰好这 6 行变了，其余逐行未动。只重建 api，10:10:25–10:10:41（+08:00）。
+- 切换后：本机与公网 `/health` 200、`/api/v1/version` = `31c97ba`、`/api/v1/meta/latest-app` = 0.6.2 / 25
+  （sha256 `1b9fb0b7…1645c6ae`）；真机上正式包 0.6.2「我的 → 应用更新 → 检查更新」显示「已是最新版本（0.6.2）」。
+- 不再使用的镜像：api `m31-production-v1` = `sha256:d0a94c61d45b5728f32298d0f1f1a351c5cbe70d066606257144e01b089e27dc`
+  （main `bde264dd`，02:04:04–10:10:25 在线）。
+- drift-watch 锚点同步：旧锚点 pass=26 fail=2（api tag/digest），新锚点 pass=28 fail=0（drift=false）。
