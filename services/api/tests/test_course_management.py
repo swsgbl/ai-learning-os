@@ -347,6 +347,22 @@ def test_small_model_slips_are_tolerated(gateway):
     ]
 
 
+def test_a_line_of_explanation_around_the_json_is_ignored(gateway):
+    gateway.replies = [
+        "改好了：\n"
+        + json.dumps(
+            {"chapters": [{"chapter_no": 1, "title": "查询入门", "objectives": "写出 SELECT",
+                           "assessment": "查询全表", "rubric": ["语法正确"]}]},
+            ensure_ascii=False,
+        )
+        + "\n如需调整请告诉我。"
+    ]
+
+    revisions = editor.optimize_with_llm("学会 SQL", _plan(1), "更贴近考试", _CONFIG)
+
+    assert [revision["title"] for revision in revisions] == ["查询入门"]
+
+
 def test_optimize_passes_the_learners_note_to_the_model(gateway):
     gateway.replies = [_payload(
         {"chapter_no": 1, "title": "查询入门", "objectives": "写出 SELECT", "assessment": "查询全表"},

@@ -11,7 +11,12 @@ import json
 import re
 
 from app.domain.course_management import chapter_digest, chapter_numbers
-from app.domain.llm_course_generator import LlmCourseConfig, LlmCourseUnavailable
+from app.domain.llm_course_generator import (
+    LlmCourseConfig,
+    LlmCourseUnavailable,
+    json_text,
+    whole_number,
+)
 
 _REVISION_CONTRACT = (
     "只输出 JSON（不要 markdown 围栏、不要解释），结构：\n"
@@ -135,13 +140,10 @@ def _only_existing_chapters(revisions: list[dict], numbers: list[int]) -> list[d
 def _parse_revisions(raw: str) -> list[dict]:
     """LLM 输出 → 逐章改稿（字段截断到落库上限）；不是可解析的 JSON 就当 LLM 失败。
 
-    容忍模型常见的小走样：markdown 围栏、顶层直接是数组、字段别名
+    容忍模型常见的小走样：markdown 围栏、JSON 前后带一句说明、顶层直接是数组、字段别名
     （assessment_stem / stem、rubric_points……）、学习目标写成数组、章号是字符串。
     """
-    text = raw.strip()
-    fence = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL)
-    if fence:
-        text = fence.group(1)
+    text = json_text(raw)
     try:
         data = json.loads(text)
     except json.JSONDecodeError:
@@ -157,7 +159,7 @@ def _parse_revisions(raw: str) -> list[dict]:
         if not title:
             raise LlmCourseUnavailable("LLM 改稿里有缺标题的章——可以重试")
         revisions.append({
-            "chapter_no": _whole_number(_first(item, "chapter_no", "chapter", "no"), position),
+            "chapter_no": whole_number(_first(item, "chapter_no", "chapter", "no"), position),
             "title": title,
             "objectives": _text(_first(item, "objectives", "goal", "learning_objectives"), 300),
             "assessment": _text(_first(item, "assessment", "assessment_stem", "stem", "practice"), 600),
@@ -212,14 +214,6 @@ def _rubric(value: object) -> list[str]:
         if text:
             points.append(text)
     return points[:4]
-
-
-def _whole_number(value: object, fallback: int) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        digits = re.search(r"\d+", str(value or ""))
-        return int(digits.group()) if digits else fallback
 
 
 def _difficulty(value: object) -> int:
