@@ -453,3 +453,31 @@ healthy——**api 中断约 2–5 秒**；其余 6 个容器保持 8 小时前�
 - 不再使用的镜像：api `m31-production-v1` = `sha256:d0a94c61d45b5728f32298d0f1f1a351c5cbe70d066606257144e01b089e27dc`
   （main `bde264dd`，02:04:04–10:10:25 在线）。
 - drift-watch 锚点同步：旧锚点 pass=26 fail=2（api tag/digest），新锚点 pass=28 fail=0（drift=false）。
+
+## 17. 第十三次同步（2026-12-09）：api 切到 `m33-production-v1`（课程首次生成的解析容错 + 目录同步记录收尾），只重建 api
+
+#583 / #584 合并后切换。两个修复都是上线之后才看到的：前者是读「课程首次生成」的解析代码时发现的几处边界
+（真实模型一走样，接口回 500 而不是「可以重试」），后者是只读查看生产时发现一条目录同步记录从 10-23 起一直显示
+running。细节见 `docs/evidence/textbook-mirror-course-manage-2026-12/README.md` §3 与 CHANGELOG。
+
+| 服务 | tag | image ID | 构建时间（UTC） | 来源 |
+|---|---|---|---|---|
+| api | `aios/api:m33-production-v1` | `sha256:38930c3976e6abda20b291236b1a35610b6773766fbc8dae9452006eed783aed` | 2026-12-09 02:52:35 | main `80b47b49`（#584 合并提交；相对 m32 改动 `services/api/app` 下 3 个文件；`/api/v1/version` → `80b47b4`，本机与公网入口一致） |
+| web | `aios/web:m27-production-v1` | `sha256:7bb674b1d4c80cdc6e1895cd5b150b96bb98fa34f288d5de73286b3148b0d846` | （不变，见 §15） | main `509bbca7` |
+
+- **切换前核对**：在只读的检出里构建（不带着工作区里没提交的文档改动）；镜像内相对 m32 基线改动的 3 个文件与合并提交
+  逐字节一致；镜像里直接调用——最外层是数组 → 当作可重试的失败、生成预算 2048、改稿与生成共用同一份解析、
+  目录路由带上了收尾与标记的函数；一次性容器（临时 SQLite、合成 secret）冒烟 11/11。
+- 真实模型（挂载改动后的模块，一次性容器、内存库）：生成 8/8、改稿的加深 / 优化 / 续写都成功。
+- 重启不会打断什么：导入任务进行中 0。
+- 中间隔着一次不是我们发起的重启（10:28 Docker Desktop 自动装更新，全部容器重启；见教材证据 §6.11）——
+  m32 的锚点在 §16 同步之后 18 分钟就遇到了它，镜像锚点不受这种重启影响（容器起来还是同一个镜像）。
+- 切换：pin 备份到 `artifacts/ops/m33-production-cutover/20261209-105318/`（gitignored），`AIOS_IMAGE_TAG` m32 → m33，
+  只重建 api，10:53:36–10:53:43（+08:00）。
+- 切换后：本机与公网 `/health` 200、`/api/v1/version` = `80b47b4`、`/api/v1/meta/latest-app` = 0.6.2 / 25、公网 `/aios` 200。
+- **#584 在生产上的实证**：切换后跑了一次目录同步（上游提交没变，2087 条全部 unchanged，缓存不受影响）——
+  那条 10-23 的遗留记录被收尾成 failed（原因「同步没有走到头（进程中断），记录在此收尾」），
+  同步记录按状态计数 failed 1 / succeeded 4 / running 0。
+- 不再使用的镜像：api `m32-production-v1` = `sha256:c87680a481789df01a6bc25264a1ce0be1f605da3ecd2773f2042f4606014c82`
+  （main `31c97ba1`，10:10:25–10:53:36 在线，其中 10:28:34–10:29:25 因 Docker 重启不在线）。
+- drift-watch 锚点同步：旧锚点 pass=26 fail=2（api tag/digest），新锚点 pass=28 fail=0（drift=false）。
