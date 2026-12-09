@@ -22,6 +22,14 @@ _LIMITS = (
     "objectives 不超过 80 字，assessment 不超过 150 字，rubric 2-3 条、每条不超过 40 字；"
     "全部使用课程目标的语言。"
 )
+# 课程摘要把每章写成「第2章「标题」」，模型会照这个格式给标题带上章号——应用自己会显示
+# 「第 N 章 · 标题」，带上就成了「第5章 · 第5章「…」」（生产的真实模型实测到的）。
+_TITLE_RULE = "title 只写标题本身，不要带「第N章」这样的章号（应用会自己显示章号）；"
+# 「加深一级」在真实模型上会变成学术化的大跃进（初一的课写出「集合论视角」「通解公式的完备性」）。
+_ONE_STEP_DEEPER = (
+    "「加深一级」是往前一小步：保持课程原有的学习者与平实的说法（课程目标里写了给谁学），"
+    "加深后的内容仍要是这些学习者听得懂、做得出的；不要引入更高年级或大学才学的概念与术语。"
+)
 # 每章改稿的输出预算（token）：标题 + 学习目标 + 练习 + 评分要点 + JSON 开销。
 # 网关默认只给 1024 token——不按章数加预算，长课程的改稿会被截断成半截 JSON。
 _TOKENS_PER_CHAPTER = 450
@@ -44,7 +52,8 @@ def deepen_with_llm(goal: str, plan: dict, config: LlmCourseConfig) -> list[dict
         + _REVISION_CONTRACT
         + "\n约束：chapters 与给出的课程逐章一一对应，chapter_no 原样保留，不增不减不换序；"
         "每章在原有内容的基础上往深里走一步（原理、适用边界、易错点、综合应用），不换主题；"
-        "assessment 要比原来的练习更难：要求分析、推导、比较或迁移应用。" + _LIMITS
+        "assessment 要比原来的练习更难：要求分析、推导、比较或迁移应用。"
+        + _ONE_STEP_DEEPER + _TITLE_RULE + _LIMITS
     )
     revisions = _parse_revisions(_chat(config, system, chapter_digest(goal, plan), len(numbers)))
     return _only_existing_chapters(revisions, numbers)
@@ -60,7 +69,7 @@ def optimize_with_llm(goal: str, plan: dict, note: str, config: LlmCourseConfig)
         + _REVISION_CONTRACT
         + "\n约束：chapters 与给出的课程逐章一一对应，chapter_no 原样保留，不增不减不换序；"
         "保留每章的主题与顺序；按修改要求把标题改得更准确、学习目标改得更具体可检验、"
-        "练习改得更贴合目标；修改要求没有涉及的章也要输出（润色即可）。" + _LIMITS
+        "练习改得更贴合目标；修改要求没有涉及的章也要输出（润色即可）。" + _TITLE_RULE + _LIMITS
     )
     user = f"{chapter_digest(goal, plan)}\n\n修改要求：{note.strip()}"
     revisions = _parse_revisions(_chat(config, system, user, len(numbers)))
@@ -75,7 +84,7 @@ def extend_with_llm(goal: str, plan: dict, count: int, config: LlmCourseConfig) 
         '{"chapters": [{"title": "新章节标题", "difficulty": 3, "objectives": "学习目标（一句话）", '
         '"assessment": "练习题（让学生口头或书面作答）", "rubric": ["评分要点1", "评分要点2"]}]}'
         f"\n约束：正好 {count} 章，接在现有最后一章之后继续往深处教，不重复已有章节；"
-        "章节间有先修顺序、由浅入深；difficulty 为 1-5 整数。" + _LIMITS
+        "章节间有先修顺序、由浅入深；difficulty 为 1-5 整数。" + _TITLE_RULE + _LIMITS
     )
     digest = chapter_digest(goal, plan)
     outline = plan.get("outline") or []
@@ -144,7 +153,7 @@ def _parse_revisions(raw: str) -> list[dict]:
     for position, item in enumerate(chapters, start=1):
         if not isinstance(item, dict):
             raise LlmCourseUnavailable("LLM 改稿里有缺标题的章——可以重试")
-        title = _text(_first(item, "title", "chapter_title", "name"), 120)
+        title = _title(_first(item, "title", "chapter_title", "name"), 120)
         if not title:
             raise LlmCourseUnavailable("LLM 改稿里有缺标题的章——可以重试")
         revisions.append({
@@ -171,6 +180,22 @@ def _text(value: object, limit: int) -> str:
     if isinstance(value, (list, tuple)):
         value = "；".join(str(part).strip() for part in value if str(part).strip())
     return str(value).strip()[:limit] if value is not None else ""
+
+
+# 模型给标题自带的章号：「第5章」「第 6 章：」「第三章·」「第七讲 ——」（数字、汉字都见过）
+_OWN_CHAPTER_NUMBER = re.compile(r"^\s*第\s*[0-9０-９一二三四五六七八九十百零两]+\s*[章讲节]\s*[：:·、.，,\-—–\s]*")
+_WRAPPING_QUOTES = (("「", "」"), ("『", "』"), ("“", "”"), ("‘", "’"), ('"', '"'), ("'", "'"), ("《", "》"))
+
+
+def _title(value: object, limit: int) -> str:
+    """标题：去掉自带的章号和包在最外层的引号；去掉后什么都不是（标题只有章号）就原样保留。"""
+    text = _text(value, limit)
+    stripped = _OWN_CHAPTER_NUMBER.sub("", text).strip()
+    for opening, closing in _WRAPPING_QUOTES:
+        if len(stripped) >= 2 and stripped.startswith(opening) and stripped.endswith(closing):
+            stripped = stripped[1:-1].strip()
+            break
+    return stripped or text
 
 
 def _rubric(value: object) -> list[str]:
